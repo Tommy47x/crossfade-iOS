@@ -1,0 +1,24 @@
+# CMake / C++ build artifacts
+build/
+build-*/
+CMakeFiles/
+CMakeCache.txt
+Testing/
+
+# Xcode / iOS build artifacts
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+Payload/
+*.ipa
+*.app
+*.dSYM.zip
+*.dSYM
+xcuserdata/
+
+# macOS / Editor
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/

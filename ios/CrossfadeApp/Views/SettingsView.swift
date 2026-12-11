@@ -1,0 +1,238 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: AudioPlayerManager
+
+    @State private var showLoginSheet = false
+    @State private var showDiagnosticsSheet = false
+    @State private var streamCacheBytes: Int64 = 0
+    @State private var offlineBytes: Int64 = 0
+    @State private var sqliteEntries: Int = 0
+
+    private let supportedLangs: [(code: String, label: String)] = [
+        ("ro", "Română (ro)"),
+        ("en", "English (en)"),
+        ("es", "Español (es)"),
+        ("fr", "Français (fr)"),
+        ("de", "Deutsch (de)"),
+        ("it", "Italiano (it)"),
+        ("pt", "Português (pt)"),
+        ("ja", "日本語 (ja)"),
+        ("ko", "한국어 (ko)")
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                CrossfadeTheme.bgDeep.ignoresSafeArea()
+
+                Form {
+                    Section("YouTube Music Account") {
+                        HStack {
+                            Image(systemName: library.isAuthenticated ? "checkmark.seal.fill" : "person.crop.circle.badge.questionmark")
+                                .foregroundColor(library.isAuthenticated ? .green : CrossfadeTheme.textSecondary)
+                                .font(.system(size: 20))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(library.isAuthenticated ? "Signed In" : "Guest Mode")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text(library.isAuthenticated
+                                     ? "SAPISIDHASH authentication active"
+                                     : "Streaming works anonymously; sign in for personal playlists & likes")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(CrossfadeTheme.textSecondary)
+                            }
+                        }
+
+                        if library.isAuthenticated {
+                            Button(role: .destructive) {
+                                library.signOut()
+                            } label: {
+                                Text("Sign Out of YouTube Music")
+                            }
+                        } else {
+                            Button {
+                                showLoginSheet = true
+                            } label: {
+                                Text("Sign In with YouTube Music…")
+                                    .fontWeight(.semibold)
+                            }
+                        }
+                    }
+
+                    Section("Playback & Crossfade") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Crossfade Duration")
+                                Spacer()
+                                Text(library.crossfadeSeconds < 0.5 ? "Off" : "\(Int(library.crossfadeSeconds)) s")
+                                    .foregroundColor(library.accent.primary)
+                                    .fontWeight(.bold)
+                            }
+                            Slider(value: $library.crossfadeSeconds, in: 0...12, step: 1)
+                        }
+
+                        Toggle("Auto-Extend Queue with Radio", isOn: $library.autoRadio)
+                        Toggle("Auto-Cache Played Streams (.m4a)", isOn: $library.autoCacheAudio)
+                    }
+
+                    Section("Immersive Lyrics") {
+                        Toggle("Show Translations & Romanization", isOn: $library.lyricsTranslationEnabled)
+                            .onChange(of: library.lyricsTranslationEnabled) { _ in
+                                player.loadLyricsForCurrentTrack()
+                            }
+
+                        Picker("Target Language", selection: $library.lyricsTranslationLang) {
+                            ForEach(supportedLangs, id: \.code) { item in
+                                Text(item.label).tag(item.code)
+                            }
+                        }
+                        .onChange(of: library.lyricsTranslationLang) { _ in
+                            player.loadLyricsForCurrentTrack()
+                        }
+                    }
+
+                    Section("Visual Theme") {
+                        Picker("Accent Color", selection: $library.accentPresetRaw) {
+                            ForEach(AccentPreset.allCases) { preset in
+                                Text(preset.rawValue).tag(preset.rawValue)
+                            }
+                        }
+                    }
+
+                    Section("Storage & Cache") {
+                        HStack {
+                            Text("Offline Downloads")
+                            Spacer()
+                            Text(formatBytes(offlineBytes))
+                                .foregroundColor(CrossfadeTheme.textSecondary)
+                        }
+
+                        HStack {
+                            Text("Stream Audio Cache")
+                            Spacer()
+                            Text(formatBytes(streamCacheBytes))
+                                .foregroundColor(CrossfadeTheme.textSecondary)
+                        }
+
+                        HStack {
+                            Text("SQLite Lyrics/Metadata Entries")
+                            Spacer()
+                            Text("\(sqliteEntries)")
+                                .foregroundColor(CrossfadeTheme.textSecondary)
+                        }
+
+                        Button("Clear Stream & Metadata Cache") {
+                            library.clearStreamAudioCache()
+                            CoreBridge.shared.clearCoreCache()
+                            refreshStorageMetrics()
+                        }
+                    }
+
+                    Section("About & Diagnostics") {
+                        Button("Inspect C++ Core Diagnostics") {
+                            showDiagnosticsSheet = true
+                        }
+                        HStack {
+                            Text("Engine")
+                            Spacer()
+                            Text("C++17 VISIONOS + AVPlayer")
+                                .foregroundColor(CrossfadeTheme.textSecondary)
+                        }
+                        HStack {
+                            Text("Version")
+                            Spacer()
+                            Text("0.7.5-iOS")
+                                .foregroundColor(CrossfadeTheme.textSecondary)
+                        }
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                library.refreshAuthState()
+                refreshStorageMetrics()
+            }
+            .sheet(isPresented: $showLoginSheet) {
+                YouTubeLoginSheet {
+                    library.refreshAuthState()
+                }
+            }
+            .sheet(isPresented: $showDiagnosticsSheet) {
+                DiagnosticsSheetView()
+            }
+        }
+    }
+
+    private func refreshStorageMetrics() {
+        offlineBytes = library.directorySizeBytes(library.downloadsDirectory)
+        streamCacheBytes = library.directorySizeBytes(library.streamCacheDirectory)
+        sqliteEntries = CoreBridge.shared.cacheEntryCount
+    }
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
+    }
+}
+
+struct DiagnosticsSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var diag: CoreDiagnostics?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                CrossfadeTheme.bgDeep.ignoresSafeArea()
+                List {
+                    if let d = diag {
+                        Section("Core Status") {
+                            LabeledContent("TLS / NSURLSession", value: d.httpAvailable ? "Ready" : "Unavailable")
+                            LabeledContent("Prefer AAC (.m4a)", value: d.preferAac ? "Enabled" : "Disabled")
+                            LabeledContent("Authenticated", value: d.authenticated ? "Yes" : "No")
+                            LabeledContent("Watch Session", value: d.sessionValid ? "Active (\(d.sessionCookies) cookies)" : "Idle")
+                            LabeledContent("SQLite Cache Rows", value: "\(d.cacheEntries)")
+                        }
+
+                        if !d.traces.isEmpty {
+                            Section("Recent InnerTube Requests") {
+                                ForEach(d.traces) { tr in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("\(tr.client) · \(tr.ms) ms \(tr.itag > 0 ? "· itag \(tr.itag)" : "")")
+                                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                        if !tr.videoId.isEmpty {
+                                            Text("videoId: \(tr.videoId) (\(tr.status))")
+                                                .font(.system(size: 11))
+                                                .foregroundColor(CrossfadeTheme.textSecondary)
+                                        }
+                                        if !tr.error.isEmpty {
+                                            Text(tr.error)
+                                                .font(.system(size: 11))
+                                                .foregroundColor(.red)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        ProgressView("Reading core state…")
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle("Core Diagnostics")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+            .task {
+                diag = try? await CoreBridge.shared.diagnostics()
+            }
+        }
+    }
+}

@@ -1,0 +1,61 @@
+name: Crossfade
+options:
+  bundleIdPrefix: com.crossfade
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+    CLANG_CXX_LIBRARY: "libc++"
+    CLANG_ENABLE_OBJC_ARC: YES
+    GCC_C_LANGUAGE_STANDARD: gnu11
+    ENABLE_BITCODE: NO
+
+targets:
+  Crossfade:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    info:
+      path: ios/CrossfadeApp/Info.plist
+    sources:
+      - path: ios/CrossfadeApp
+        excludes:
+          - Info.plist
+          - Crossfade-Bridging-Header.h
+      - path: core
+        excludes:
+          - http_httplib.cpp
+      - path: bridge
+    settings:
+      base:
+        PRODUCT_NAME: Crossfade
+        PRODUCT_BUNDLE_IDENTIFIER: com.crossfade.ios
+        MARKETING_VERSION: "0.7.5"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: ios/CrossfadeApp/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: "$(PROJECT_DIR)/ios/CrossfadeApp/Crossfade-Bridging-Header.h"
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/core"
+          - "$(PROJECT_DIR)/bridge"
+        OTHER_CFLAGS:
+          - "-Wall"
+          - "-Wno-unused-parameter"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+    dependencies:
+      - sdk: libsqlite3.tbd
+      - sdk: Foundation.framework
+      - sdk: AVFoundation.framework
+      - sdk: MediaPlayer.framework
+      - sdk: WebKit.framework
+      - sdk: UIKit.framework

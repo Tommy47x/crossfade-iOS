@@ -1,0 +1,82 @@
+name: Build Crossfade iOS (.ipa)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - "feat/**"
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA (AltStore / SideStore)
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Phase 0 — Build & Test C++17 Core + NSURLSession Backend on macOS
+        run: |
+          cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-macos -j4
+          ctest --test-dir build-macos --output-on-failure -V
+
+      - name: Ensure XcodeGen is installed
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode Project from project.yml
+        run: xcodegen generate
+
+      - name: Build Crossfade.app for iPhone (arm64 Release, Unsigned)
+        run: |
+          xcodebuild \
+            -project Crossfade.xcodeproj \
+            -scheme Crossfade \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            build
+
+      - name: Ad-hoc Sign & Package Crossfade-iOS.ipa
+        run: |
+          APP_PATH="DerivedData/Build/Products/Release-iphoneos/Crossfade.app"
+          test -d "$APP_PATH"
+          rm -rf Payload Crossfade-iOS.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/Crossfade.app
+          codesign --force --deep --sign - Payload/Crossfade.app
+          zip -qry Crossfade-iOS.ipa Payload
+          ls -lh Crossfade-iOS.ipa
+
+      - name: Upload Crossfade-iOS.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Crossfade-iOS-IPA
+          path: Crossfade-iOS.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Attach IPA to GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Crossfade-iOS.ipa
+          generate_release_notes: true
