@@ -40,10 +40,11 @@ struct MainTabView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .fullScreenCover(isPresented: $player.showNowPlayingSheet) {
+        .sheet(isPresented: $player.showNowPlayingSheet) {
             NowPlayingView()
                 .environmentObject(player)
                 .environmentObject(library)
+                .presentationDragIndicator(.visible)
         }
     }
 }

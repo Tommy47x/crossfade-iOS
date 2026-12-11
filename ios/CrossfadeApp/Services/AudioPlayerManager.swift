@@ -58,16 +58,24 @@ final class AudioPlayerManager: ObservableObject {
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
             try session.setActive(true)
         } catch {
-            playbackError = "Audio session warning: \(error.localizedDescription)"
+            do {
+                try session.setCategory(.playback, mode: .default, options: [])
+                try session.setActive(true)
+            } catch {
+                playbackError = "Audio session warning: \(error.localizedDescription)"
+            }
         }
+        UIApplication.shared.beginReceivingRemoteControlEvents()
     }
 
     private func setupPlayers() {
         for slot in 0..<2 {
             players[slot].automaticallyWaitsToMinimizeStalling = true
+            players[slot].audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+            players[slot].allowsExternalPlayback = true
             let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
             timeObservers[slot] = players[slot].addPeriodicTimeObserver(
                 forInterval: interval,
@@ -591,6 +599,7 @@ final class AudioPlayerManager: ObservableObject {
         info[MPMediaItemPropertyPlaybackDuration] = duration > 0 ? duration : Double(track.durationSec)
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyIsLiveStream] = false
 
         if let cachedArt = artworkCache[track.id] {
             info[MPMediaItemPropertyArtwork] = cachedArt

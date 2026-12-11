@@ -15,6 +15,7 @@ Payload/
 *.dSYM.zip
 *.dSYM
 xcuserdata/
+ios/CrossfadeApp/Generated-Info.plist
 
 # macOS / Editor
 .DS_Store

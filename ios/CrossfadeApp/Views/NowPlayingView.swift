@@ -15,7 +15,7 @@ struct NowPlayingView: View {
             blurredArtworkBackdrop
 
             if player.showImmersiveLyrics {
-                ImmersiveLyricsView()
+                ImmersiveLyricsView(onMinimize: { dismiss() })
                     .transition(.opacity)
             } else {
                 standardPlayerStage

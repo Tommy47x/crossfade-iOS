@@ -7,8 +7,11 @@ import SwiftUI
 // - Tap any synced lyric line to seek directly
 // - Floating liquid-glass control dock at the bottom
 struct ImmersiveLyricsView: View {
+    var onMinimize: (() -> Void)? = nil
+
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
 
     private var activeIndex: Int? {
         player.activeLyricIndex(at: player.currentTime)
@@ -32,7 +35,21 @@ struct ImmersiveLyricsView: View {
     // MARK: - Stable Stage Header
 
     private var topStageHeader: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
+            Button {
+                if let onMinimize {
+                    onMinimize()
+                } else {
+                    dismiss()
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 36, height: 36)
+                    .glassSurface(cornerRadius: 18)
+            }
+
             if let track = player.currentTrack {
                 ArtworkImageView(url: track.highResArtworkURL, size: 46, cornerRadius: 12)
                     .shadow(color: library.accent.primary.opacity(0.35), radius: 10)

@@ -20,11 +20,26 @@ targets:
     platform: iOS
     deploymentTarget: "16.0"
     info:
-      path: ios/CrossfadeApp/Info.plist
+      path: ios/CrossfadeApp/Generated-Info.plist
+      properties:
+        CFBundleDisplayName: Crossfade
+        CFBundleShortVersionString: "0.7.5"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIBackgroundModes:
+          - audio
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     sources:
       - path: ios/CrossfadeApp
         excludes:
           - Info.plist
+          - Generated-Info.plist
           - Crossfade-Bridging-Header.h
       - path: core
         excludes:
@@ -37,8 +52,7 @@ targets:
         MARKETING_VERSION: "0.7.5"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
-        INFOPLIST_FILE: ios/CrossfadeApp/Info.plist
-        GENERATE_INFOPLIST_FILE: NO
+        GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: "$(PROJECT_DIR)/ios/CrossfadeApp/Crossfade-Bridging-Header.h"
         HEADER_SEARCH_PATHS:
           - "$(inherited)"
