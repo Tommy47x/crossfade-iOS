@@ -18,6 +18,10 @@ final class CoreBridge {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         self.appSupportDirectory = dir
         _ = cf_init(dir.path, true)
+
+        workQueue.async {
+            _ = cf_warm_session()
+        }
     }
 
     var isAuthenticated: Bool {

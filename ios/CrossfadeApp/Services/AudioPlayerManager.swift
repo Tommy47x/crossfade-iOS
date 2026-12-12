@@ -45,8 +45,18 @@ final class AudioPlayerManager: ObservableObject {
     @Published private(set) var isPlaying: Bool = false
     @Published private(set) var isBuffering: Bool = false
     @Published private(set) var isCrossfading: Bool = false
-    @Published var isShuffleEnabled: Bool = false
-    @Published var repeatMode: RepeatMode = .off
+    @Published var isShuffleEnabled: Bool = false {
+        didSet {
+            preloadedSlotItem = nil
+            prefetchUpcomingTrackIfNeeded()
+        }
+    }
+    @Published var repeatMode: RepeatMode = .off {
+        didSet {
+            preloadedSlotItem = nil
+            prefetchUpcomingTrackIfNeeded()
+        }
+    }
     @Published var playbackError: String?
 
     // Sleep Timer
@@ -74,7 +84,7 @@ final class AudioPlayerManager: ObservableObject {
     private var sleepCountdownTimer: Timer?
 
     private var prefetchedStreams: [String: StreamInfo] = [:]
-    private var preloadedPlayerItem: (videoId: String, item: AVPlayerItem)?
+    private var preloadedSlotItem: (slot: Int, videoId: String, item: AVPlayerItem)?
     private var prefetchingId: String?
     private var isFetchingRadio: Bool = false
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
@@ -455,7 +465,7 @@ final class AudioPlayerManager: ObservableObject {
         let gen = currentLoadGeneration
 
         if !useCrossfade {
-            cancelCrossfade(stopOutgoing: true)
+            cancelCrossfade(stopOutgoing: isCrossfading)
             players[activeSlot].pause()
         }
 
@@ -481,13 +491,22 @@ final class AudioPlayerManager: ObservableObject {
             Task { await extendQueueWithRadio(seedId: track.id) }
         }
 
-        // Fast zero-ms path: reuse pre-buffered AVPlayerItem if it matches this track.
-        if let pre = preloadedPlayerItem, pre.videoId == track.id {
-            preloadedPlayerItem = nil
-            activatePlayerItem(pre.item, for: track, useCrossfade: useCrossfade)
+        // Fast zero-ms path: reuse pre-buffered AVPlayerItem already attached to the inactive slot.
+        if let pre = preloadedSlotItem, pre.videoId == track.id, pre.slot != activeSlot {
+            preloadedSlotItem = nil
+            let oldSlot = activeSlot
+            if !useCrossfade {
+                players[oldSlot].replaceCurrentItem(with: nil)
+            }
+            activatePlayerItem(pre.item, for: track, useCrossfade: useCrossfade, preloadedInSlot: pre.slot)
             return
         }
-        preloadedPlayerItem = nil
+        preloadedSlotItem = nil
+        if !isCrossfading {
+            let idle = 1 - activeSlot
+            players[idle].pause()
+            players[idle].replaceCurrentItem(with: nil)
+        }
 
         Task {
             do {
@@ -565,11 +584,16 @@ final class AudioPlayerManager: ObservableObject {
         return item
     }
 
-    private func activatePlayerItem(_ item: AVPlayerItem, for track: Track, useCrossfade: Bool) {
+    private func activatePlayerItem(
+        _ item: AVPlayerItem,
+        for track: Track,
+        useCrossfade: Bool,
+        preloadedInSlot: Int? = nil
+    ) {
         try? AVAudioSession.sharedInstance().setActive(true)
 
         let outgoingSlot = activeSlot
-        let incomingSlot = useCrossfade ? (1 - activeSlot) : activeSlot
+        let incomingSlot = preloadedInSlot ?? (useCrossfade ? (1 - activeSlot) : activeSlot)
         activeSlot = incomingSlot
 
         if let obs = endObserver {
@@ -614,6 +638,7 @@ final class AudioPlayerManager: ObservableObject {
                     self.playbackError = nil
                     self.retriedTrackIds.remove(track.id)
                     self.updateNowPlayingInfo()
+                    self.prefetchUpcomingTrackIfNeeded()
                     if let pending = self.pendingStreamToCache, pending.videoId == track.id {
                         self.library?.cacheStreamInBackground(videoId: pending.videoId, stream: pending.stream)
                         self.pendingStreamToCache = nil
@@ -629,7 +654,13 @@ final class AudioPlayerManager: ObservableObject {
         }
 
         let incoming = players[incomingSlot]
-        incoming.replaceCurrentItem(with: item)
+        if preloadedInSlot == nil {
+            incoming.replaceCurrentItem(with: item)
+        }
+        if item.status == .readyToPlay {
+            isBuffering = false
+            prefetchUpcomingTrackIfNeeded()
+        }
         isPlaying = true
 
         // Only fall back to AVAsset duration if InnerTube metadata had no duration at all.
@@ -669,7 +700,7 @@ final class AudioPlayerManager: ObservableObject {
         if !retriedTrackIds.contains(track.id) {
             retriedTrackIds.insert(track.id)
             prefetchedStreams.removeValue(forKey: track.id)
-            preloadedPlayerItem = nil
+            preloadedSlotItem = nil
             CoreBridge.shared.resetSession()
             startTrackAtCurrentIndex(useCrossfade: false)
             return
@@ -759,17 +790,38 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func prefetchUpcomingTrackIfNeeded() {
-        guard let nextIdx = nextTrackIndex(),
+        guard !isCrossfading,
+              let nextIdx = nextTrackIndex(),
               nextIdx >= 0 && nextIdx < queue.count else { return }
         let nextTrack = queue[nextIdx]
-        guard preloadedPlayerItem?.videoId != nextTrack.id,
+        let targetSlot = 1 - activeSlot
+
+        guard preloadedSlotItem?.videoId != nextTrack.id,
               prefetchingId != nextTrack.id else { return }
 
         prefetchingId = nextTrack.id
         Task {
             defer { if self.prefetchingId == nextTrack.id { self.prefetchingId = nil } }
             if let item = try? await buildPlayerItem(for: nextTrack, isPreload: true) {
-                self.preloadedPlayerItem = (nextTrack.id, item)
+                guard !self.isCrossfading,
+                      self.activeSlot != targetSlot,
+                      self.nextTrackIndex() == nextIdx else { return }
+                let idlePlayer = self.players[targetSlot]
+                idlePlayer.pause()
+                idlePlayer.volume = 0.0
+                idlePlayer.replaceCurrentItem(with: item)
+                self.preloadedSlotItem = (targetSlot, nextTrack.id, item)
+            }
+
+            // Also resolve URL for the track after next so consecutive manual skips stay fast.
+            let afterIdx = nextIdx + 1
+            if afterIdx < self.queue.count {
+                let afterTrack = self.queue[afterIdx]
+                if self.library?.localAudioURL(for: afterTrack.id) == nil,
+                   self.prefetchedStreams[afterTrack.id] == nil,
+                   let info = try? await CoreBridge.shared.resolveAudio(videoId: afterTrack.id) {
+                    self.prefetchedStreams[afterTrack.id] = info
+                }
             }
         }
     }

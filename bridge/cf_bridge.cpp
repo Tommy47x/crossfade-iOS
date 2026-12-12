@@ -145,6 +145,12 @@ void cf_reset_session(void)
     native::reset_session();
 }
 
+bool cf_warm_session(void)
+{
+    std::string cookies, visitor, err;
+    return native::get_session(cookies, visitor, err);
+}
+
 void cf_clear_cache(void)
 {
     core_cache::clear_all();

@@ -24,6 +24,7 @@ bool cf_is_authenticated(void);
 bool cf_save_browser_cookies(const char *cookie_header, const char *user_agent);
 void cf_sign_out(void);
 void cf_reset_session(void);
+bool cf_warm_session(void);
 
 // SQLite metadata & lyrics cache controls.
 void cf_clear_cache(void);
