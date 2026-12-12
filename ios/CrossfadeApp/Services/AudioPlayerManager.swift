@@ -380,6 +380,7 @@ final class AudioPlayerManager: ObservableObject {
 
         currentTime = 0
         isSeeking = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         if track.durationSec > 0 {
             authoritativeDuration = Double(track.durationSec)
             library?.rememberDuration(Double(track.durationSec), for: track.id)
@@ -521,6 +522,7 @@ final class AudioPlayerManager: ObservableObject {
                     self.isBuffering = false
                     self.playbackError = nil
                     self.retriedTrackIds.remove(track.id)
+                    self.updateNowPlayingInfo()
                     if let pending = self.pendingStreamToCache, pending.videoId == track.id {
                         self.library?.cacheStreamInBackground(videoId: pending.videoId, stream: pending.stream)
                         self.pendingStreamToCache = nil
@@ -709,7 +711,7 @@ final class AudioPlayerManager: ObservableObject {
             return
         }
 
-        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        var info: [String: Any] = [:]
         info[MPMediaItemPropertyTitle] = track.title
         info[MPMediaItemPropertyArtist] = track.artist
         if !track.album.isEmpty {
@@ -717,7 +719,7 @@ final class AudioPlayerManager: ObservableObject {
         }
         info[MPMediaItemPropertyPlaybackDuration] = duration > 0 ? duration : Double(track.durationSec)
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
-        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyPlaybackRate] = (isPlaying && !isBuffering) ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyIsLiveStream] = false
 
         if let cachedArt = artworkCache[track.id] {
