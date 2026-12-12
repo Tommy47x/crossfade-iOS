@@ -159,6 +159,7 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showDiagnosticsSheet) {
                 DiagnosticsSheetView()
+                    .environmentObject(library)
             }
         }
     }
@@ -177,6 +178,7 @@ struct SettingsView: View {
 }
 
 struct DiagnosticsSheetView: View {
+    @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var diag: CoreDiagnostics?
 
