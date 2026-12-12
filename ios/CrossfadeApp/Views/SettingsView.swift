@@ -76,22 +76,6 @@ struct SettingsView: View {
                         Toggle("Auto-Cache Played Streams (.m4a)", isOn: $library.autoCacheAudio)
                     }
 
-                    Section("Immersive Lyrics") {
-                        Toggle("Show Translations & Romanization", isOn: $library.lyricsTranslationEnabled)
-                            .onChange(of: library.lyricsTranslationEnabled) { _ in
-                                player.loadLyricsForCurrentTrack()
-                            }
-
-                        Picker("Target Language", selection: $library.lyricsTranslationLang) {
-                            ForEach(supportedLangs, id: \.code) { item in
-                                Text(item.label).tag(item.code)
-                            }
-                        }
-                        .onChange(of: library.lyricsTranslationLang) { _ in
-                            player.loadLyricsForCurrentTrack()
-                        }
-                    }
-
                     Section("Visual Theme") {
                         Picker("Accent Color", selection: $library.accentPresetRaw) {
                             ForEach(AccentPreset.allCases) { preset in

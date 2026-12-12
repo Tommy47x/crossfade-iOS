@@ -15,21 +15,12 @@ struct NowPlayingView: View {
             ZStack {
                 blurredArtworkBackdrop(size: geo.size)
 
-                Group {
-                    if player.showImmersiveLyrics {
-                        ImmersiveLyricsView(onMinimize: { dismiss() })
-                            .transition(.opacity)
-                    } else {
-                        standardPlayerStage(width: geo.size.width)
-                            .transition(.opacity)
-                    }
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
+                standardPlayerStage(width: geo.size.width)
+                    .frame(width: geo.size.width, height: geo.size.height)
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
         }
-        .animation(.easeInOut(duration: 0.22), value: player.showImmersiveLyrics)
         .sheet(isPresented: $showQueueSheet) {
             QueueSheetView()
                 .environmentObject(player)
@@ -265,28 +256,28 @@ struct NowPlayingView: View {
                     }
                 }
 
-                // Bottom quick actions: Immersive Lyrics & Radio
+                // Bottom quick actions: Radio & Up Next Queue
                 HStack(spacing: 12) {
-                    Button {
-                        player.showImmersiveLyrics = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "quote.bubble.fill")
-                            Text("Immersive Lyrics")
-                                .font(.system(size: 14, weight: .bold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .glassSurface(cornerRadius: 16, highlightOpacity: 0.22)
-                        .foregroundColor(.white)
-                    }
-
                     Button {
                         player.startRadio(from: track)
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "dot.radiowaves.left.and.right")
-                            Text("Radio")
+                            Text("Start Radio")
+                                .font(.system(size: 14, weight: .bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .glassSurface(cornerRadius: 16, highlightOpacity: 0.20)
+                        .foregroundColor(.white)
+                    }
+
+                    Button {
+                        showQueueSheet = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "list.bullet")
+                            Text("Queue (\(player.queue.count))")
                                 .font(.system(size: 14, weight: .bold))
                         }
                         .padding(.horizontal, 18)

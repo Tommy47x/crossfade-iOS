@@ -18,13 +18,8 @@ final class AudioPlayerManager: ObservableObject {
     @Published var repeatMode: RepeatMode = .off
     @Published var playbackError: String?
 
-    // Lyrics State
-    @Published private(set) var lyrics: LyricsPayload?
-    @Published private(set) var isLoadingLyrics: Bool = false
-
     // Navigation presentation
     @Published var showNowPlayingSheet: Bool = false
-    @Published var showImmersiveLyrics: Bool = false
 
     var currentTrack: Track? {
         guard currentIndex >= 0 && currentIndex < queue.count else { return nil }
@@ -49,6 +44,7 @@ final class AudioPlayerManager: ObservableObject {
     private var authoritativeDuration: Double?
     private var retriedTrackIds: Set<String> = []
     private var pendingStreamToCache: (videoId: String, stream: StreamInfo)?
+    private var isSeeking: Bool = false
 
     weak var library: LibraryStore?
 
@@ -287,11 +283,24 @@ final class AudioPlayerManager: ObservableObject {
     func seek(to seconds: Double) {
         let maxDur = duration > 0 ? duration : max(seconds, 1)
         let clamped = max(0, min(seconds, maxDur))
+
+        if duration > 5 && clamped >= duration - 0.35 {
+            if repeatMode == .one {
+                seek(to: 0)
+            } else {
+                playNext(manual: false)
+            }
+            return
+        }
+
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
+        isSeeking = true
         currentTime = clamped
         players[activeSlot].seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.updateNowPlayingInfo()
+                guard let self else { return }
+                self.isSeeking = false
+                self.updateNowPlayingInfo()
             }
         }
         updateNowPlayingInfo()
@@ -370,6 +379,7 @@ final class AudioPlayerManager: ObservableObject {
         }
 
         currentTime = 0
+        isSeeking = false
         authoritativeDuration = track.durationSec > 0 ? Double(track.durationSec) : nil
         duration = authoritativeDuration ?? 0
         pendingStreamToCache = nil
@@ -377,7 +387,6 @@ final class AudioPlayerManager: ObservableObject {
             retriedTrackIds.removeAll()
         }
         library?.recordPlay(track)
-        loadLyricsForCurrentTrack()
         updateNowPlayingInfo(loadArtwork: true)
 
         // Extend radio proactively when reaching the tail of the queue.
@@ -602,10 +611,9 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func handlePeriodicTime(slot: Int, time: CMTime) {
-        guard slot == activeSlot else { return }
+        guard slot == activeSlot, !isSeeking else { return }
         let secs = time.seconds
         guard secs.isFinite && secs >= 0 else { return }
-        currentTime = secs
 
         if let item = players[slot].currentItem {
             let itemDur = item.duration.seconds
@@ -622,8 +630,16 @@ final class AudioPlayerManager: ObservableObject {
             }
         }
 
+        currentTime = duration > 0 ? min(secs, duration) : secs
+
         guard duration > 5 else { return }
         let remaining = duration - currentTime
+
+        // Stop/advance cleanly if the underlying stream has trailing silence past authoritative duration.
+        if secs >= duration + 0.35 && isPlaying && !isCrossfading {
+            playNext(manual: false)
+            return
+        }
 
         // Prefetch next track stream 16s ahead so crossfade starts instantaneously.
         if remaining <= 16.0 && remaining > 1.0 {
@@ -671,49 +687,14 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
 
-    // MARK: - Synced Lyrics
-
-    func loadLyricsForCurrentTrack() {
-        guard let track = currentTrack else {
-            lyrics = nil
-            return
-        }
-        lyrics = nil
-        isLoadingLyrics = true
-        let trackId = track.id
-        let lang = (library?.lyricsTranslationEnabled == true)
-            ? (library?.lyricsTranslationLang ?? "en")
-            : "en"
-
-        Task {
-            let result = try? await CoreBridge.shared.fetchLyrics(videoId: trackId, targetLang: lang)
-            guard self.currentTrack?.id == trackId else { return }
-            self.lyrics = result
-            self.isLoadingLyrics = false
-        }
-    }
-
-    func activeLyricIndex(at timeSec: Double) -> Int? {
-        guard let payload = lyrics, payload.synced, !payload.lines.isEmpty else { return nil }
-        var active: Int?
-        for (idx, line) in payload.lines.enumerated() {
-            if timeSec + 0.18 >= line.startTimeSec {
-                active = idx
-            } else {
-                break
-            }
-        }
-        return active
-    }
-
     // MARK: - Deterministic UI Test Preview Seeding
 
     func seedUITestPreview() {
         let sample = Track(
-            id: "dQw4w9WgXcQ",
-            title: "Go Easy",
-            artist: "Dua Lipa",
-            album: "Crossfade Preview",
+            id: "",
+            title: "Crossfade Preview",
+            artist: "Simulator Test",
+            album: "Crossfade iOS",
             durationSec: 192
         )
         queue = [sample]
@@ -722,26 +703,6 @@ final class AudioPlayerManager: ObservableObject {
         duration = 192
         authoritativeDuration = 192
         isPlaying = true
-
-        let sampleLyricsJSON = """
-        {
-          "none": false,
-          "synced": true,
-          "source": "Unison",
-          "language": "en",
-          "translation_state": "done",
-          "translation_lang": "ro",
-          "lines": [
-            {"t": 12, "text": "Midnight glow across the glass", "translation": "Strălucire de miez de noapte pe sticlă"},
-            {"t": 44, "text": "Every beat flows smooth and clear", "translation": "Fiecare ritm curge lin și clar"},
-            {"t": 58, "text": "Hold the line and fade into the night", "translation": "Păstrează ritmul și intră în noapte"}
-          ]
-        }
-        """
-        if let data = sampleLyricsJSON.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode(LyricsPayload.self, from: data) {
-            self.lyrics = decoded
-        }
     }
 
     // MARK: - Lock Screen / Dynamic Island Metadata

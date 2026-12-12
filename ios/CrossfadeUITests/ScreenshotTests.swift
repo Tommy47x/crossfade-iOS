@@ -38,18 +38,11 @@ final class ScreenshotTests: XCTestCase {
         }
 
         // Open MiniPlayer -> NowPlayingView
-        let miniTitle = app.staticTexts["Go Easy"]
+        let miniTitle = app.staticTexts["Crossfade Preview"]
         if miniTitle.waitForExistence(timeout: 3) {
             miniTitle.tap()
             sleep(1)
             attachScreenshot(name: "05_NowPlaying", app: app)
-
-            let lyricsBtn = app.buttons["Immersive Lyrics"]
-            if lyricsBtn.waitForExistence(timeout: 3) {
-                lyricsBtn.tap()
-                sleep(1)
-                attachScreenshot(name: "06_ImmersiveLyrics", app: app)
-            }
         }
     }
 
