@@ -410,7 +410,24 @@ final class AudioPlayerManager: ObservableObject {
 
     private func buildPlayerItem(for track: Track) async throws -> AVPlayerItem {
         if let localURL = library?.localAudioURL(for: track.id) {
-            let asset = AVURLAsset(url: localURL)
+            let asset = AVURLAsset(
+                url: localURL,
+                options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+            )
+            if authoritativeDuration == nil {
+                let vid = track.id
+                Task {
+                    if let meta = try? await CoreBridge.shared.fetchMeta(videoId: vid),
+                       let dur = meta.durationSec, dur > 1 {
+                        await MainActor.run {
+                            if self.currentTrack?.id == vid {
+                                self.authoritativeDuration = Double(dur)
+                                self.duration = Double(dur)
+                            }
+                        }
+                    }
+                }
+            }
             return AVPlayerItem(asset: asset)
         }
 

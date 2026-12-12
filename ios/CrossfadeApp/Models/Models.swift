@@ -408,6 +408,13 @@ struct StreamInfo: Codable {
     }
 }
 
+struct MetaInfo: Codable {
+    let id: String?
+    let title: String?
+    let artist: String?
+    let durationSec: Int?
+}
+
 // MARK: - Synced & Word-Timed Lyrics
 
 struct LyricWord: Codable, Equatable {

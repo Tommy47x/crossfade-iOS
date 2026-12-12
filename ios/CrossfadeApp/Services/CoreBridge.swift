@@ -111,6 +111,10 @@ final class CoreBridge {
         try await invoke { cf_radio(videoId, Int32(limit)) }
     }
 
+    func fetchMeta(videoId: String) async throws -> MetaInfo {
+        try await invoke { cf_fetch_meta(videoId) }
+    }
+
     func fetchAlbum(browseId: String) async throws -> AlbumDetail {
         try await invoke { cf_album(browseId) }
     }
