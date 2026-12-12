@@ -32,6 +32,10 @@ final class CoreBridge {
         cf_sign_out()
     }
 
+    func resetSession() {
+        cf_reset_session()
+    }
+
     func clearCoreCache() {
         cf_clear_cache()
     }

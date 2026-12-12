@@ -36,6 +36,9 @@ final class AudioPlayerManager: ObservableObject {
     private var activeSlot: Int = 0
     private var timeObservers: [Any?] = [nil, nil]
     private var endObserver: NSObjectProtocol?
+    private var failedEndObserver: NSObjectProtocol?
+    private var itemStatusObserver: NSKeyValueObservation?
+    private var timeControlObservers: [NSKeyValueObservation?] = [nil, nil]
     private var crossfadeTimer: Timer?
     private var crossfadeStep: Int = 0
     private var prefetchedStreams: [String: StreamInfo] = [:]
@@ -44,6 +47,8 @@ final class AudioPlayerManager: ObservableObject {
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
     private var currentLoadGeneration: Int = 0
     private var authoritativeDuration: Double?
+    private var retriedTrackIds: Set<String> = []
+    private var pendingStreamToCache: (videoId: String, stream: StreamInfo)?
 
     weak var library: LibraryStore?
 
@@ -84,6 +89,26 @@ final class AudioPlayerManager: ObservableObject {
             ) { [weak self] time in
                 Task { @MainActor [weak self] in
                     self?.handlePeriodicTime(slot: slot, time: time)
+                }
+            }
+            timeControlObservers[slot] = players[slot].observe(
+                \.timeControlStatus,
+                options: [.new]
+            ) { [weak self] player, _ in
+                Task { @MainActor [weak self] in
+                    guard let self, slot == self.activeSlot else { return }
+                    switch player.timeControlStatus {
+                    case .waitingToPlayAtSpecifiedRate:
+                        if self.isPlaying {
+                            self.isBuffering = true
+                        }
+                    case .playing:
+                        self.isBuffering = false
+                    case .paused:
+                        break
+                    @unknown default:
+                        break
+                    }
                 }
             }
         }
@@ -347,6 +372,10 @@ final class AudioPlayerManager: ObservableObject {
         currentTime = 0
         authoritativeDuration = track.durationSec > 0 ? Double(track.durationSec) : nil
         duration = authoritativeDuration ?? 0
+        pendingStreamToCache = nil
+        if !retriedTrackIds.contains(track.id) {
+            retriedTrackIds.removeAll()
+        }
         library?.recordPlay(track)
         loadLyricsForCurrentTrack()
         updateNowPlayingInfo(loadArtwork: true)
@@ -396,7 +425,8 @@ final class AudioPlayerManager: ObservableObject {
             throw CoreError.backend("Invalid stream URL")
         }
 
-        library?.cacheStreamInBackground(videoId: track.id, stream: stream)
+        // Defer disk caching until AVPlayerItem reaches .readyToPlay so we don't compete for mobile bandwidth.
+        pendingStreamToCache = (track.id, stream)
 
         let options: [String: Any] = [
             "AVURLAssetHTTPHeaderFieldsKey": [
@@ -405,7 +435,7 @@ final class AudioPlayerManager: ObservableObject {
         ]
         let asset = AVURLAsset(url: remoteURL, options: options)
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 15.0
+        item.preferredForwardBufferDuration = 12.0
         return item
     }
 
@@ -420,6 +450,12 @@ final class AudioPlayerManager: ObservableObject {
             NotificationCenter.default.removeObserver(obs)
             endObserver = nil
         }
+        if let fobs = failedEndObserver {
+            NotificationCenter.default.removeObserver(fobs)
+            failedEndObserver = nil
+        }
+        itemStatusObserver?.invalidate()
+        itemStatusObserver = nil
 
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -432,9 +468,41 @@ final class AudioPlayerManager: ObservableObject {
             }
         }
 
+        failedEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] note in
+            let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            Task { @MainActor [weak self] in
+                self?.handleItemFailure(for: track, error: err)
+            }
+        }
+
+        itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.currentTrack?.id == track.id else { return }
+                switch observedItem.status {
+                case .readyToPlay:
+                    self.isBuffering = false
+                    self.playbackError = nil
+                    self.retriedTrackIds.remove(track.id)
+                    if let pending = self.pendingStreamToCache, pending.videoId == track.id {
+                        self.library?.cacheStreamInBackground(videoId: pending.videoId, stream: pending.stream)
+                        self.pendingStreamToCache = nil
+                    }
+                case .failed:
+                    self.handleItemFailure(for: track, error: observedItem.error)
+                case .unknown:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+
         let incoming = players[incomingSlot]
         incoming.replaceCurrentItem(with: item)
-        isBuffering = false
         isPlaying = true
 
         // Only fall back to AVAsset duration if InnerTube/track metadata had no duration.
@@ -468,6 +536,20 @@ final class AudioPlayerManager: ObservableObject {
         }
 
         updateNowPlayingInfo()
+    }
+
+    private func handleItemFailure(for track: Track, error: Error?) {
+        guard currentTrack?.id == track.id else { return }
+        if !retriedTrackIds.contains(track.id) {
+            retriedTrackIds.insert(track.id)
+            prefetchedStreams.removeValue(forKey: track.id)
+            CoreBridge.shared.resetSession()
+            startTrackAtCurrentIndex(useCrossfade: false)
+            return
+        }
+        isBuffering = false
+        isPlaying = false
+        playbackError = error?.localizedDescription ?? "Stream failed to load"
     }
 
     private func beginVolumeCrossfade(outgoing: AVPlayer, incoming: AVPlayer, durationSec: Double) {

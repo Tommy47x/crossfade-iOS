@@ -140,6 +140,11 @@ void cf_sign_out(void)
     native::reset_session();
 }
 
+void cf_reset_session(void)
+{
+    native::reset_session();
+}
+
 void cf_clear_cache(void)
 {
     core_cache::clear_all();
