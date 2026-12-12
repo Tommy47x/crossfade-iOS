@@ -212,6 +212,7 @@ char *cf_resolve_audio(const char *video_id)
         "\",\"itag\":" + std::to_string(res.itag) +
         ",\"mime\":\"" + native::util::escape(res.mime) +
         "\",\"bitrate\":" + std::to_string(res.bitrate) +
+        ",\"duration_sec\":" + std::to_string(res.duration_sec) +
         ",\"hls\":" + (res.hls ? "true" : "false") +
         ",\"user_agent\":\"" + native::util::escape(native::stream_user_agent()) + "\"}";
     return ok_envelope(payload);

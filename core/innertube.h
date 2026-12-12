@@ -41,6 +41,7 @@ struct StreamResult
     int itag = 0;
     std::string mime;
     int bitrate = 0;
+    double duration_sec = 0.0;
     bool hls = false;
     ResolveTrace trace;
 };

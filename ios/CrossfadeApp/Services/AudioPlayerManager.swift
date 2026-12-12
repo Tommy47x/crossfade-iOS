@@ -43,6 +43,7 @@ final class AudioPlayerManager: ObservableObject {
     private var isFetchingRadio: Bool = false
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
     private var currentLoadGeneration: Int = 0
+    private var authoritativeDuration: Double?
 
     weak var library: LibraryStore?
 
@@ -344,7 +345,8 @@ final class AudioPlayerManager: ObservableObject {
         }
 
         currentTime = 0
-        duration = Double(max(0, track.durationSec))
+        authoritativeDuration = track.durationSec > 0 ? Double(track.durationSec) : nil
+        duration = authoritativeDuration ?? 0
         library?.recordPlay(track)
         loadLyricsForCurrentTrack()
         updateNowPlayingInfo(loadArtwork: true)
@@ -379,6 +381,15 @@ final class AudioPlayerManager: ObservableObject {
             stream = cachedStream
         } else {
             stream = try await CoreBridge.shared.resolveAudio(videoId: track.id)
+        }
+
+        if let streamDur = stream.durationSec, streamDur > 1 {
+            await MainActor.run {
+                if self.currentTrack?.id == track.id {
+                    self.authoritativeDuration = streamDur
+                    self.duration = streamDur
+                }
+            }
         }
 
         guard let remoteURL = URL(string: stream.url) else {
@@ -426,15 +437,18 @@ final class AudioPlayerManager: ObservableObject {
         isBuffering = false
         isPlaying = true
 
-        // Populate exact duration from AVAsset asynchronously (critical when track.durationSec == 0)
-        Task {
-            if let cmDur = try? await item.asset.load(.duration) {
-                let secs = cmDur.seconds
-                if secs.isFinite && secs > 1 {
-                    await MainActor.run {
-                        if self.currentTrack?.id == track.id {
-                            self.duration = secs
-                            self.updateNowPlayingInfo()
+        // Only fall back to AVAsset duration if InnerTube/track metadata had no duration.
+        // YouTube itag 140 fMP4 streams often report ~2x duration in AVPlayerItem.
+        if authoritativeDuration == nil {
+            Task {
+                if let cmDur = try? await item.asset.load(.duration) {
+                    let secs = cmDur.seconds
+                    if secs.isFinite && secs > 1 {
+                        await MainActor.run {
+                            if self.currentTrack?.id == track.id && self.authoritativeDuration == nil {
+                                self.duration = secs
+                                self.updateNowPlayingInfo()
+                            }
                         }
                     }
                 }
@@ -514,7 +528,15 @@ final class AudioPlayerManager: ObservableObject {
         if let item = players[slot].currentItem {
             let itemDur = item.duration.seconds
             if itemDur.isFinite && itemDur > 1 {
-                duration = itemDur
+                if let authDur = authoritativeDuration {
+                    // Accept AVPlayerItem duration only if it agrees closely with InnerTube metadata
+                    // (guards against the ~2x itag 140 container duration bug on iOS).
+                    if abs(itemDur - authDur) <= max(6.0, authDur * 0.12) {
+                        duration = itemDur
+                    }
+                } else {
+                    duration = itemDur
+                }
             }
         }
 
@@ -600,6 +622,44 @@ final class AudioPlayerManager: ObservableObject {
             }
         }
         return active
+    }
+
+    // MARK: - Deterministic UI Test Preview Seeding
+
+    func seedUITestPreview() {
+        let sample = Track(
+            id: "dQw4w9WgXcQ",
+            title: "Go Easy",
+            artist: "Dua Lipa",
+            album: "Crossfade Preview",
+            durationSec: 192
+        )
+        queue = [sample]
+        currentIndex = 0
+        currentTime = 46
+        duration = 192
+        authoritativeDuration = 192
+        isPlaying = true
+
+        let sampleLyricsJSON = """
+        {
+          "none": false,
+          "synced": true,
+          "source": "Unison",
+          "language": "en",
+          "translation_state": "done",
+          "translation_lang": "ro",
+          "lines": [
+            {"t": 12, "text": "Midnight glow across the glass", "translation": "Strălucire de miez de noapte pe sticlă"},
+            {"t": 44, "text": "Every beat flows smooth and clear", "translation": "Fiecare ritm curge lin și clar"},
+            {"t": 58, "text": "Hold the line and fade into the night", "translation": "Păstrează ritmul și intră în noapte"}
+          ]
+        }
+        """
+        if let data = sampleLyricsJSON.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(LyricsPayload.self, from: data) {
+            self.lyrics = decoded
+        }
     }
 
     // MARK: - Lock Screen / Dynamic Island Metadata

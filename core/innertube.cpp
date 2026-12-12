@@ -302,9 +302,18 @@ bool pick_format(const jsonv::Value &root, StreamResult &out, ResolveTrace &trac
         int score;
         int itag;
         int bitrate;
+        double duration_sec;
         std::string mime;
         std::string url;
     };
+    double fallback_duration_sec = 0.0;
+    {
+        const std::string len_s = root["videoDetails"].str("lengthSeconds");
+        if (!len_s.empty())
+            fallback_duration_sec = std::atof(len_s.c_str());
+        if (fallback_duration_sec <= 0.0)
+            fallback_duration_sec = root["videoDetails"]["lengthSeconds"].as_double(0.0);
+    }
     std::vector<Candidate> found;
     const bool aac_mode = g_prefer_aac.load(std::memory_order_relaxed);
     auto scan = [&](const jsonv::Value &list, bool allow_mp4_video_fallback) {
@@ -334,6 +343,14 @@ bool pick_format(const jsonv::Value &root, StreamResult &out, ResolveTrace &trac
 
             const int itag = (int)f["itag"].as_int();
             const int bitrate = (int)f["bitrate"].as_int();
+            double fmt_dur_sec = 0.0;
+            const std::string approx_ms_str = f.str("approxDurationMs");
+            if (!approx_ms_str.empty())
+                fmt_dur_sec = std::atof(approx_ms_str.c_str()) / 1000.0;
+            else if (f["approxDurationMs"].as_double(0.0) > 0.0)
+                fmt_dur_sec = f["approxDurationMs"].as_double(0.0) / 1000.0;
+            if (fmt_dur_sec <= 0.0)
+                fmt_dur_sec = fallback_duration_sec;
             int score = bitrate;
             if (aac_mode)
             {
@@ -361,7 +378,7 @@ bool pick_format(const jsonv::Value &root, StreamResult &out, ResolveTrace &trac
                 if (is_webm_or_opus)
                     score += 100000;
             }
-            found.push_back({score, itag, bitrate, mime, url});
+            found.push_back({score, itag, bitrate, fmt_dur_sec, mime, url});
         }
     };
     scan(sd["adaptiveFormats"], false);
@@ -379,6 +396,7 @@ bool pick_format(const jsonv::Value &root, StreamResult &out, ResolveTrace &trac
         out.url = best.url;
         out.itag = best.itag;
         out.bitrate = best.bitrate;
+        out.duration_sec = best.duration_sec;
         out.mime = best.mime;
         return true;
     }
@@ -390,6 +408,7 @@ bool pick_format(const jsonv::Value &root, StreamResult &out, ResolveTrace &trac
         out.ok = true;
         out.url = hls;
         out.hls = true;
+        out.duration_sec = fallback_duration_sec;
         out.mime = "application/vnd.apple.mpegurl";
         return true;
     }
@@ -408,6 +427,7 @@ bool pick_format(const jsonv::Value &root, StreamResult &out, ResolveTrace &trac
             out.url = best.url;
             out.itag = best.itag;
             out.bitrate = best.bitrate;
+            out.duration_sec = best.duration_sec;
             out.mime = best.mime;
             return true;
         }

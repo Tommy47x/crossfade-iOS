@@ -68,12 +68,14 @@ void test_aac_format_selection_for_avplayer()
 {
     const std::string mock_player_json = R"({
         "playabilityStatus": {"status": "OK"},
+        "videoDetails": {"lengthSeconds": "192"},
         "streamingData": {
             "adaptiveFormats": [
                 {
                     "itag": 251,
                     "mimeType": "audio/webm; codecs=\"opus\"",
                     "bitrate": 165000,
+                    "approxDurationMs": "192150",
                     "url": "https://example.googlevideo.com/opus251.webm"
                 },
                 {
@@ -86,6 +88,7 @@ void test_aac_format_selection_for_avplayer()
                     "itag": 140,
                     "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
                     "bitrate": 130800,
+                    "approxDurationMs": "192120",
                     "url": "https://example.googlevideo.com/aac140.m4a"
                 }
             ]
@@ -105,6 +108,7 @@ void test_aac_format_selection_for_avplayer()
     CHECK(native::select_audio_format(mock_player_json, ios_res));
     CHECK(ios_res.ok);
     CHECK(ios_res.itag == 140);
+    CHECK(ios_res.duration_sec > 192.0 && ios_res.duration_sec < 192.5);
     CHECK(ios_res.url == "https://example.googlevideo.com/aac140.m4a");
 
     // When ONLY WebM adaptive streams exist + HLS manifest, iOS mode must reject WebM

@@ -397,11 +397,13 @@ struct StreamInfo: Codable {
     let itag: Int
     let mime: String
     let bitrate: Int
+    let durationSec: Double?
     let hls: Bool
     let userAgent: String
 
     enum CodingKeys: String, CodingKey {
         case url, itag, mime, bitrate, hls
+        case durationSec = "duration_sec"
         case userAgent = "user_agent"
     }
 }

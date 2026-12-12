@@ -14,6 +14,16 @@ settings:
     GCC_C_LANGUAGE_STANDARD: gnu11
     ENABLE_BITCODE: NO
 
+schemes:
+  Crossfade:
+    build:
+      targets:
+        Crossfade: all
+        CrossfadeUITests: [test]
+    test:
+      targets:
+        - CrossfadeUITests
+
 targets:
   Crossfade:
     type: application
@@ -73,3 +83,20 @@ targets:
       - sdk: MediaPlayer.framework
       - sdk: WebKit.framework
       - sdk: UIKit.framework
+
+  CrossfadeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ios/CrossfadeUITests
+    dependencies:
+      - target: Crossfade
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.crossfade.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Crossfade
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
