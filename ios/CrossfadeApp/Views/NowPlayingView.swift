@@ -159,6 +159,7 @@ struct NowPlayingView: View {
                     Slider(
                         value: Binding(
                             get: {
+                                guard player.duration > 0 else { return 0 }
                                 let raw = isScrubbing ? scrubTime : player.currentTime
                                 return min(max(0, raw), sliderMax)
                             },

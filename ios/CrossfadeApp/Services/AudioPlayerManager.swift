@@ -541,8 +541,23 @@ final class AudioPlayerManager: ObservableObject {
         incoming.replaceCurrentItem(with: item)
         isPlaying = true
 
-        // Never trust AVAsset/AVPlayerItem duration for YouTube itag 140 streams:
-        // iOS reports ~2x the real length. Duration comes only from InnerTube metadata.
+        // Only fall back to AVAsset duration if InnerTube metadata had no duration at all
+        // (avoids 0:00 locked slider while still preferring InnerTube over AVPlayer 2x estimates).
+        if authoritativeDuration == nil {
+            Task {
+                if let cmDur = try? await item.asset.load(.duration) {
+                    let secs = cmDur.seconds
+                    if secs.isFinite && secs > 1 {
+                        await MainActor.run {
+                            if self.currentTrack?.id == track.id && self.authoritativeDuration == nil {
+                                self.duration = secs
+                                self.updateNowPlayingInfo()
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         let fadeDuration = library?.crossfadeSeconds ?? 0
         if useCrossfade && fadeDuration > 0.25 && outgoingSlot != incomingSlot {
@@ -683,24 +698,6 @@ final class AudioPlayerManager: ObservableObject {
         if !fresh.isEmpty {
             queue.append(contentsOf: fresh)
         }
-    }
-
-    // MARK: - Deterministic UI Test Preview Seeding
-
-    func seedUITestPreview() {
-        let sample = Track(
-            id: "",
-            title: "Crossfade Preview",
-            artist: "Simulator Test",
-            album: "Crossfade iOS",
-            durationSec: 192
-        )
-        queue = [sample]
-        currentIndex = 0
-        currentTime = 46
-        duration = 192
-        authoritativeDuration = 192
-        isPlaying = true
     }
 
     // MARK: - Lock Screen / Dynamic Island Metadata

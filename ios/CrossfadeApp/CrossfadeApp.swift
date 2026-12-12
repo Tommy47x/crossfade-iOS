@@ -14,9 +14,6 @@ struct CrossfadeApp: App {
                 .tint(library.accent.primary)
                 .onAppear {
                     player.library = library
-                    if ProcessInfo.processInfo.arguments.contains("-ui-testing-screenshots") {
-                        player.seedUITestPreview()
-                    }
                 }
         }
     }
