@@ -18,16 +18,31 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var savedArtists: [ArtistPreview] = []
     @Published private(set) var history: [Track] = []
     @Published private(set) var downloadedTracks: [Track] = []
+    @Published private(set) var downloadedIds: Set<String> = []
     @Published var isAuthenticated: Bool = false
     @Published var downloadingIds: Set<String> = []
+    @Published var downloadError: String?
 
     // Settings
     @AppStorage("cf_crossfade_sec") var crossfadeSeconds: Double = 4.0
     @AppStorage("cf_auto_cache") var autoCacheAudio: Bool = true
     @AppStorage("cf_auto_radio") var autoRadio: Bool = true
+    @AppStorage("cf_stream_cache_limit_mb") var streamCacheLimitMB: Int = 1024
     @AppStorage("cf_lyrics_translate") var lyricsTranslationEnabled: Bool = true
     @AppStorage("cf_lyrics_lang") var lyricsTranslationLang: String = "ro"
     @AppStorage("cf_accent_preset") var accentPresetRaw: String = AccentPreset.electricBlue.rawValue
+    @AppStorage("cf_bg_theme") var backgroundThemeRaw: String = BackgroundTheme.darkObsidian.rawValue
+    @AppStorage("cf_dynamic_colors") var dynamicArtworkColors: Bool = true
+
+    var accent: AccentPreset {
+        get { AccentPreset(rawValue: accentPresetRaw) ?? .electricBlue }
+        set { accentPresetRaw = newValue.rawValue }
+    }
+
+    var backgroundTheme: BackgroundTheme {
+        get { BackgroundTheme(rawValue: backgroundThemeRaw) ?? .darkObsidian }
+        set { backgroundThemeRaw = newValue.rawValue }
+    }
 
     // Authoritative track durations (seconds) learned from InnerTube, keyed by videoId.
     private var durationCache: [String: Double] = (UserDefaults.standard.dictionary(forKey: "cf_duration_cache") as? [String: Double]) ?? [:]
@@ -43,14 +58,17 @@ final class LibraryStore: ObservableObject {
         UserDefaults.standard.set(durationCache, forKey: "cf_duration_cache")
     }
 
-    var accent: AccentPreset {
-        get { AccentPreset(rawValue: accentPresetRaw) ?? .electricBlue }
-        set { accentPresetRaw = newValue.rawValue }
-    }
-
     private let libraryFileURL: URL
     let downloadsDirectory: URL
     let streamCacheDirectory: URL
+
+    private static let downloadSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 300
+        cfg.waitsForConnectivity = true
+        return URLSession(configuration: cfg)
+    }()
 
     init() {
         let fm = FileManager.default
@@ -68,6 +86,7 @@ final class LibraryStore: ObservableObject {
 
         self.isAuthenticated = CoreBridge.shared.isAuthenticated
         loadFromDisk()
+        enforceStreamCacheLimitAsync()
     }
 
     func refreshAuthState() {
@@ -178,7 +197,7 @@ final class LibraryStore: ObservableObject {
         saveToDisk()
     }
 
-    // MARK: - Offline Audio & Stream Cache
+    // MARK: - Offline Audio & LRU Stream Cache
 
     func localAudioURL(for videoId: String) -> URL? {
         let fm = FileManager.default
@@ -188,20 +207,26 @@ final class LibraryStore: ObservableObject {
         }
         let cached = streamCacheDirectory.appendingPathComponent("\(videoId).m4a")
         if fm.fileExists(atPath: cached.path) {
+            // Touch modification date for LRU freshness.
+            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: cached.path)
             return cached
         }
         return nil
     }
 
     func isDownloaded(_ track: Track) -> Bool {
-        let offline = downloadsDirectory.appendingPathComponent("\(track.id).m4a")
-        return FileManager.default.fileExists(atPath: offline.path)
+        downloadedIds.contains(track.id)
     }
 
     func downloadTrackOffline(_ track: Track) async {
         guard !track.id.isEmpty, !downloadingIds.contains(track.id) else { return }
+        downloadError = nil
+        let fm = FileManager.default
+        try? fm.createDirectory(at: downloadsDirectory, withIntermediateDirectories: true)
+
         let dest = downloadsDirectory.appendingPathComponent("\(track.id).m4a")
-        if FileManager.default.fileExists(atPath: dest.path) {
+        if fm.fileExists(atPath: dest.path) {
+            downloadedIds.insert(track.id)
             if !downloadedTracks.contains(where: { $0.id == track.id }) {
                 downloadedTracks.insert(track, at: 0)
                 saveToDisk()
@@ -209,14 +234,22 @@ final class LibraryStore: ObservableObject {
             return
         }
 
-        // Fast path: promote already-cached stream file if present.
+        // Fast path: promote already-cached stream file if valid (> 16 KB).
         let cached = streamCacheDirectory.appendingPathComponent("\(track.id).m4a")
-        if FileManager.default.fileExists(atPath: cached.path) {
-            try? FileManager.default.copyItem(at: cached, to: dest)
-            downloadedTracks.removeAll(where: { $0.id == track.id })
-            downloadedTracks.insert(track, at: 0)
-            saveToDisk()
-            return
+        if fm.fileExists(atPath: cached.path),
+           let attrs = try? fm.attributesOfItem(atPath: cached.path),
+           let size = attrs[.size] as? NSNumber, size.int64Value > 16 * 1024 {
+            do {
+                try? fm.removeItem(at: dest)
+                try fm.copyItem(at: cached, to: dest)
+                downloadedIds.insert(track.id)
+                downloadedTracks.removeAll(where: { $0.id == track.id })
+                downloadedTracks.insert(track, at: 0)
+                saveToDisk()
+                return
+            } catch {
+                try? fm.removeItem(at: dest)
+            }
         }
 
         downloadingIds.insert(track.id)
@@ -224,25 +257,31 @@ final class LibraryStore: ObservableObject {
 
         do {
             let stream = try await CoreBridge.shared.resolveAudio(videoId: track.id)
-            guard !stream.hls, let remoteURL = URL(string: stream.url) else { return }
-            var req = URLRequest(url: remoteURL)
-            req.setValue(stream.userAgent, forHTTPHeaderField: "User-Agent")
-            let (tempURL, resp) = try await URLSession.shared.download(for: req)
-            if let http = resp as? HTTPURLResponse, http.statusCode < 400 {
-                try? FileManager.default.removeItem(at: dest)
-                try FileManager.default.moveItem(at: tempURL, to: dest)
-                downloadedTracks.removeAll(where: { $0.id == track.id })
-                downloadedTracks.insert(track, at: 0)
-                saveToDisk()
+            if let dur = stream.durationSec, dur > 1 {
+                rememberDuration(dur, for: track.id)
             }
+            guard !stream.hls else {
+                downloadError = "Track uses HLS stream only; offline .m4a unavailable."
+                return
+            }
+            guard let remoteURL = URL(string: stream.url) else {
+                downloadError = "Invalid download URL."
+                return
+            }
+            try await Self.downloadAudioFile(from: remoteURL, userAgent: stream.userAgent, to: dest)
+            downloadedIds.insert(track.id)
+            downloadedTracks.removeAll(where: { $0.id == track.id })
+            downloadedTracks.insert(track, at: 0)
+            saveToDisk()
         } catch {
-            // Ignore transient offline download errors; UI reflects downloadingIds removal.
+            downloadError = "Download failed: \(error.localizedDescription)"
         }
     }
 
     func removeDownload(_ track: Track) {
         let dest = downloadsDirectory.appendingPathComponent("\(track.id).m4a")
         try? FileManager.default.removeItem(at: dest)
+        downloadedIds.remove(track.id)
         downloadedTracks.removeAll(where: { $0.id == track.id })
         saveToDisk()
     }
@@ -252,15 +291,80 @@ final class LibraryStore: ObservableObject {
         if localAudioURL(for: videoId) != nil { return }
         guard let remoteURL = URL(string: stream.url) else { return }
         let dest = streamCacheDirectory.appendingPathComponent("\(videoId).m4a")
+        let limitBytes = Int64(max(128, streamCacheLimitMB)) * 1024 * 1024
+        let cacheDir = streamCacheDirectory
 
         Task.detached(priority: .utility) {
-            var req = URLRequest(url: remoteURL)
-            req.setValue(stream.userAgent, forHTTPHeaderField: "User-Agent")
-            guard let (tempURL, resp) = try? await URLSession.shared.download(for: req),
-                  let http = resp as? HTTPURLResponse,
-                  http.statusCode < 400 else { return }
-            try? FileManager.default.removeItem(at: dest)
-            try? FileManager.default.moveItem(at: tempURL, to: dest)
+            try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+            try? await Self.downloadAudioFile(from: remoteURL, userAgent: stream.userAgent, to: dest)
+            Self.trimDirectoryLRU(cacheDir, maxBytes: limitBytes)
+        }
+    }
+
+    private nonisolated static func downloadAudioFile(from url: URL, userAgent: String, to dest: URL) async throws {
+        var req = URLRequest(url: url)
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+        req.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
+
+        let (tempURL, resp) = try await downloadSession.download(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
+            throw CoreError.backend("HTTP \(http.statusCode)")
+        }
+        let attrs = try FileManager.default.attributesOfItem(atPath: tempURL.path)
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 4096 else {
+            throw CoreError.backend("Empty audio payload")
+        }
+
+        let fm = FileManager.default
+        try? fm.removeItem(at: dest)
+        do {
+            try fm.moveItem(at: tempURL, to: dest)
+        } catch {
+            // Fallback across containers/volumes when APFS move across mountpoints fails.
+            try fm.copyItem(at: tempURL, to: dest)
+            try? fm.removeItem(at: tempURL)
+        }
+    }
+
+    private func enforceStreamCacheLimitAsync() {
+        let limitBytes = Int64(max(128, streamCacheLimitMB)) * 1024 * 1024
+        let cacheDir = streamCacheDirectory
+        Task.detached(priority: .background) {
+            Self.trimDirectoryLRU(cacheDir, maxBytes: limitBytes)
+        }
+    }
+
+    private nonisolated static func trimDirectoryLRU(_ dir: URL, maxBytes: Int64) {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        struct Entry {
+            let url: URL
+            let size: Int64
+            let date: Date
+        }
+
+        var entries: [Entry] = []
+        var total: Int64 = 0
+        for u in urls {
+            guard let vals = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else { continue }
+            let sz = Int64(vals.fileSize ?? 0)
+            let dt = vals.contentModificationDate ?? Date.distantPast
+            entries.append(Entry(url: u, size: sz, date: dt))
+            total += sz
+        }
+
+        guard total > maxBytes else { return }
+        let sorted = entries.sorted { $0.date < $1.date }
+        for item in sorted where total > maxBytes {
+            try? fm.removeItem(at: item.url)
+            total -= item.size
         }
     }
 
@@ -301,6 +405,7 @@ final class LibraryStore: ObservableObject {
             let path = downloadsDirectory.appendingPathComponent("\(track.id).m4a").path
             return FileManager.default.fileExists(atPath: path)
         }
+        self.downloadedIds = Set(self.downloadedTracks.map(\.id))
     }
 
     private func saveToDisk() {

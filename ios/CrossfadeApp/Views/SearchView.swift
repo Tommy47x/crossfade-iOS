@@ -24,7 +24,7 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                CrossfadeTheme.bgDeep.ignoresSafeArea()
+                CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
 
                 VStack(spacing: 12) {
                     searchInputBar

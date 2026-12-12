@@ -1,26 +1,44 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
 enum CrossfadeTheme {
     static let bgDeep = Color(red: 0.04, green: 0.045, blue: 0.075)
+    static let bgPureBlack = Color.black
     static let bgElevated = Color(red: 0.085, green: 0.095, blue: 0.145)
     static let cardFill = Color(red: 0.095, green: 0.105, blue: 0.160).opacity(0.78)
+    static let cardFillOLED = Color(red: 0.07, green: 0.07, blue: 0.08)
     static let glassFill = Color.white.opacity(0.065)
     static let glassBorder = Color.white.opacity(0.13)
     static let textPrimary = Color.white
     static let textSecondary = Color.white.opacity(0.64)
     static let textMuted = Color.white.opacity(0.40)
+
+    static func background(for theme: BackgroundTheme) -> Color {
+        switch theme {
+        case .darkObsidian: return bgDeep
+        case .pureBlackOLED: return bgPureBlack
+        }
+    }
+
+    static func cardBackground(for theme: BackgroundTheme) -> Color {
+        switch theme {
+        case .darkObsidian: return cardFill
+        case .pureBlackOLED: return cardFillOLED
+        }
+    }
 }
 
 // Fast GPU-friendly card surface (no full-screen blur recompute during scroll)
 struct CardSurfaceModifier: ViewModifier {
     var cornerRadius: CGFloat = 18
+    @EnvironmentObject private var library: LibraryStore
 
     func body(content: Content) -> some View {
         content
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(CrossfadeTheme.cardFill)
+                    .fill(CrossfadeTheme.cardBackground(for: library.backgroundTheme))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -71,24 +89,58 @@ extension View {
     }
 }
 
-// MARK: - In-Memory Cached Artwork Loader (120fps smooth scrolling)
+// MARK: - Downsampled In-Memory + Persistent Disk Artwork Loader (120fps scrolling)
 
 final class ArtworkCache {
     static let shared = ArtworkCache()
     private let cache = NSCache<NSString, UIImage>()
 
+    static let imageSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.urlCache = URLCache(
+            memoryCapacity: 32 * 1024 * 1024,
+            diskCapacity: 150 * 1024 * 1024,
+            directory: nil
+        )
+        cfg.requestCachePolicy = .returnCacheDataElseLoad
+        cfg.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: cfg)
+    }()
+
     private init() {
-        cache.countLimit = 300
-        cache.totalCostLimit = 90 * 1024 * 1024
+        cache.countLimit = 350
+        cache.totalCostLimit = 64 * 1024 * 1024
     }
 
-    func image(for url: URL) -> UIImage? {
-        cache.object(forKey: url.absoluteString as NSString)
+    func image(for url: URL, pixelSize: Int = 0) -> UIImage? {
+        cache.object(forKey: cacheKey(url: url, pixelSize: pixelSize))
     }
 
-    func store(_ image: UIImage, for url: URL) {
+    func store(_ image: UIImage, for url: URL, pixelSize: Int = 0) {
         let cost = Int(image.size.width * image.size.height * image.scale * 4)
-        cache.setObject(image, forKey: url.absoluteString as NSString, cost: max(1, cost))
+        cache.setObject(image, forKey: cacheKey(url: url, pixelSize: pixelSize), cost: max(1, cost))
+    }
+
+    private func cacheKey(url: URL, pixelSize: Int) -> NSString {
+        "\(url.absoluteString)#\(pixelSize)" as NSString
+    }
+
+    nonisolated static func downsample(data: Data, maxPixelSize: Int) -> UIImage? {
+        guard maxPixelSize > 0 else { return UIImage(data: data) }
+        let sourceOpts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOpts) else {
+            return UIImage(data: data)
+        }
+        let thumbOpts = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ] as CFDictionary
+        guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts) else {
+            return UIImage(data: data)
+        }
+        return UIImage(cgImage: cgThumb)
     }
 }
 
@@ -99,6 +151,10 @@ struct ArtworkImageView: View {
     var fallbackIcon: String = "music.note"
 
     @State private var loadedImage: UIImage?
+
+    private var targetPixelSize: Int {
+        Int(ceil(size * UIScreen.main.scale))
+    }
 
     var body: some View {
         Group {
@@ -135,8 +191,13 @@ struct ArtworkImageView: View {
 
     private var cachedOrLoadedImage: UIImage? {
         if let loadedImage { return loadedImage }
-        if let url, let cached = ArtworkCache.shared.image(for: url) {
-            return cached
+        if let url {
+            if let exact = ArtworkCache.shared.image(for: url, pixelSize: targetPixelSize) {
+                return exact
+            }
+            if let full = ArtworkCache.shared.image(for: url, pixelSize: 0) {
+                return full
+            }
         }
         return nil
     }
@@ -146,24 +207,28 @@ struct ArtworkImageView: View {
             loadedImage = nil
             return
         }
-        if let cached = ArtworkCache.shared.image(for: url) {
+        let px = targetPixelSize
+        if let cached = ArtworkCache.shared.image(for: url, pixelSize: px) {
             loadedImage = cached
             return
         }
         loadedImage = nil
         do {
-            let (data, resp) = try await URLSession.shared.data(from: url)
+            let (data, resp) = try await ArtworkCache.imageSession.data(from: url)
             if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
                 return
             }
-            if let image = UIImage(data: data) {
-                ArtworkCache.shared.store(image, for: url)
+            let image = await Task.detached(priority: .utility) {
+                ArtworkCache.downsample(data: data, maxPixelSize: px)
+            }.value
+            if let image {
+                ArtworkCache.shared.store(image, for: url, pixelSize: px)
                 await MainActor.run {
                     self.loadedImage = image
                 }
             }
         } catch {
-            // Leave placeholder cleanly on transient errors or cancellation
+            // Leave placeholder cleanly on cancellation or transient failure
         }
     }
 }
@@ -250,7 +315,11 @@ struct TrackRowView: View {
         .padding(.horizontal, 10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isCurrent ? library.accent.primary.opacity(0.14) : CrossfadeTheme.cardFill)
+                .fill(
+                    isCurrent
+                        ? library.accent.primary.opacity(0.14)
+                        : CrossfadeTheme.cardBackground(for: library.backgroundTheme)
+                )
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
@@ -303,6 +372,12 @@ struct TrackRowView: View {
             Label("Add to Playlist…", systemImage: "music.note.list")
         }
 
+        Button {
+            UIPasteboard.general.string = track.url
+        } label: {
+            Label("Copy Song Link", systemImage: "link")
+        }
+
         if library.isDownloaded(track) {
             Button(role: .destructive) {
                 library.removeDownload(track)
@@ -330,7 +405,7 @@ struct AddToPlaylistSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                CrossfadeTheme.bgDeep.ignoresSafeArea()
+                CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
                 List {
                     Section("New Playlist") {
                         HStack {

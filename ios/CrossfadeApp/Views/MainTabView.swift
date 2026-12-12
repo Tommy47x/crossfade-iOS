@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct MainTabView: View {
     @EnvironmentObject private var player: AudioPlayerManager
@@ -34,7 +35,7 @@ struct MainTabView: View {
             }
 
             if player.currentTrack != nil {
-                MiniPlayerBar()
+                MiniPlayerBar(progress: player.progress)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 56)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -49,15 +50,33 @@ struct MainTabView: View {
     }
 }
 
-// MARK: - Floating Liquid-Glass MiniPlayer
+// MARK: - Floating Liquid-Glass MiniPlayer with Swipe Next/Prev & Dynamic Palette
 
 struct MiniPlayerBar: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
+    @ObservedObject var progress: PlaybackProgressModel
+    @ObservedObject private var paletteStore = ArtworkPaletteExtractor.shared
 
-    private var progress: Double {
-        guard player.duration > 0 else { return 0 }
-        return min(1.0, max(0.0, player.currentTime / player.duration))
+    @State private var dragOffsetX: CGFloat = 0
+
+    private var progressFraction: Double {
+        guard progress.duration > 0 else { return 0 }
+        return min(1.0, max(0.0, progress.currentTime / progress.duration))
+    }
+
+    private var accentPrimary: Color {
+        if library.dynamicArtworkColors, let p = paletteStore.currentPalette {
+            return p.primary
+        }
+        return library.accent.primary
+    }
+
+    private var accentSecondary: Color {
+        if library.dynamicArtworkColors, let p = paletteStore.currentPalette {
+            return p.secondary
+        }
+        return library.accent.secondary
     }
 
     var body: some View {
@@ -78,8 +97,8 @@ struct MiniPlayerBar: View {
                                     .font(.system(size: 9, weight: .heavy, design: .rounded))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
-                                    .background(library.accent.primary.opacity(0.25))
-                                    .foregroundColor(library.accent.primary)
+                                    .background(accentPrimary.opacity(0.25))
+                                    .foregroundColor(accentPrimary)
                                     .clipShape(Capsule())
                             }
                         }
@@ -98,7 +117,7 @@ struct MiniPlayerBar: View {
                         Image(systemName: library.isLiked(track) ? "heart.fill" : "heart")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundColor(
-                                library.isLiked(track) ? library.accent.primary : .white.opacity(0.75)
+                                library.isLiked(track) ? accentPrimary : .white.opacity(0.75)
                             )
                             .frame(width: 34, height: 34)
                     }
@@ -130,6 +149,7 @@ struct MiniPlayerBar: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+                .offset(x: dragOffsetX * 0.35)
 
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -138,12 +158,12 @@ struct MiniPlayerBar: View {
                         Rectangle()
                             .fill(
                                 LinearGradient(
-                                    colors: [library.accent.primary, library.accent.secondary],
+                                    colors: [accentPrimary, accentSecondary],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )
                             )
-                            .frame(width: geo.size.width * progress)
+                            .frame(width: geo.size.width * progressFraction)
                     }
                 }
                 .frame(height: 2.5)
@@ -155,6 +175,31 @@ struct MiniPlayerBar: View {
             .onTapGesture {
                 player.showNowPlayingSheet = true
             }
+            .gesture(
+                DragGesture(minimumDistance: 24)
+                    .onChanged { value in
+                        if abs(value.translation.width) > abs(value.translation.height) {
+                            dragOffsetX = max(-90, min(90, value.translation.width))
+                        }
+                    }
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            dragOffsetX = 0
+                        }
+                        if dy < -45 && abs(dy) > abs(dx) {
+                            player.showNowPlayingSheet = true
+                        } else if dx < -55 {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            player.playNext(manual: true)
+                        } else if dx > 55 {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            player.playPrevious()
+                        }
+                    }
+            )
+            .animation(.easeInOut(duration: 0.35), value: accentPrimary)
         }
     }
 }

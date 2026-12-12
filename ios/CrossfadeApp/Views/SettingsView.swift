@@ -25,7 +25,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                CrossfadeTheme.bgDeep.ignoresSafeArea()
+                CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
 
                 Form {
                     Section("YouTube Music Account") {
@@ -76,15 +76,28 @@ struct SettingsView: View {
                         Toggle("Auto-Cache Played Streams (.m4a)", isOn: $library.autoCacheAudio)
                     }
 
-                    Section("Visual Theme") {
+                    Section("Appearance & Theme") {
+                        Picker("Theme", selection: $library.backgroundThemeRaw) {
+                            ForEach(BackgroundTheme.allCases) { theme in
+                                Text(theme.rawValue).tag(theme.rawValue)
+                            }
+                        }
+
                         Picker("Accent Color", selection: $library.accentPresetRaw) {
                             ForEach(AccentPreset.allCases) { preset in
                                 Text(preset.rawValue).tag(preset.rawValue)
                             }
                         }
+
+                        Toggle("Dynamic Artwork Colors", isOn: $library.dynamicArtworkColors)
                     }
 
                     Section("Storage & Cache") {
+                        Picker("Stream Cache Limit", selection: $library.streamCacheLimitMB) {
+                            Text("512 MB").tag(512)
+                            Text("1 GB").tag(1024)
+                            Text("2 GB").tag(2048)
+                        }
                         HStack {
                             Text("Offline Downloads")
                             Spacer()
@@ -170,7 +183,7 @@ struct DiagnosticsSheetView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                CrossfadeTheme.bgDeep.ignoresSafeArea()
+                CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
                 List {
                     if let d = diag {
                         Section("Core Status") {

@@ -28,6 +28,10 @@ struct HomeView: View {
                             recentQuickStrip
                         }
 
+                        if tracks.count >= 6 {
+                            quickPicksShelf
+                        }
+
                         feedHeader
                     }
                     .padding(.horizontal, 16)
@@ -61,18 +65,20 @@ struct HomeView: View {
 
     private var ambientBackdrop: some View {
         ZStack {
-            CrossfadeTheme.bgDeep.ignoresSafeArea()
-            RadialGradient(
-                colors: [
-                    library.accent.primary.opacity(0.20),
-                    library.accent.secondary.opacity(0.08),
-                    Color.clear
-                ],
-                center: .topLeading,
-                startRadius: 10,
-                endRadius: 420
-            )
-            .ignoresSafeArea()
+            CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
+            if library.backgroundTheme != .pureBlackOLED {
+                RadialGradient(
+                    colors: [
+                        library.accent.primary.opacity(0.20),
+                        library.accent.secondary.opacity(0.08),
+                        Color.clear
+                    ],
+                    center: .topLeading,
+                    startRadius: 10,
+                    endRadius: 420
+                )
+                .ignoresSafeArea()
+            }
         }
     }
 
@@ -187,6 +193,58 @@ struct HomeView: View {
                             .frame(width: 96)
                         }
                         .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var quickPicksShelf: some View {
+        let pickSlices = stride(from: 0, to: min(tracks.count, 9), by: 3).map {
+            Array(tracks[$0..<min($0 + 3, min(tracks.count, 9))])
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Quick Picks")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                Spacer()
+                Button("Play All") {
+                    player.playAll(Array(tracks.prefix(15)), shuffled: false)
+                }
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(library.accent.primary)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(Array(pickSlices.enumerated()), id: \.offset) { _, group in
+                        VStack(spacing: 8) {
+                            ForEach(group) { track in
+                                Button {
+                                    player.play(track: track, in: tracks)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        ArtworkImageView(url: track.highResArtworkURL, size: 46, cornerRadius: 9)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(track.title)
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundColor(.white)
+                                                .lineLimit(1)
+                                            Text(track.artist)
+                                                .font(.system(size: 12))
+                                                .foregroundColor(CrossfadeTheme.textSecondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(8)
+                                    .frame(width: 268)
+                                    .cardSurface(cornerRadius: 12)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
                 }
             }

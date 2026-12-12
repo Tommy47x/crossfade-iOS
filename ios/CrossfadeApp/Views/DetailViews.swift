@@ -14,7 +14,7 @@ struct AlbumDetailView: View {
 
     var body: some View {
         ZStack {
-            CrossfadeTheme.bgDeep.ignoresSafeArea()
+            CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
 
             ScrollView {
                 if let album = detail {
@@ -130,7 +130,7 @@ struct ArtistDetailView: View {
 
     var body: some View {
         ZStack {
-            CrossfadeTheme.bgDeep.ignoresSafeArea()
+            CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
 
             ScrollView {
                 if let artist = detail {
@@ -286,7 +286,7 @@ struct RemotePlaylistDetailView: View {
 
     var body: some View {
         ZStack {
-            CrossfadeTheme.bgDeep.ignoresSafeArea()
+            CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
 
             ScrollView {
                 if let pl = detail {
@@ -379,7 +379,7 @@ struct LocalPlaylistDetailView: View {
 
     var body: some View {
         ZStack {
-            CrossfadeTheme.bgDeep.ignoresSafeArea()
+            CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
 
             if let pl = playlist {
                 ScrollView {

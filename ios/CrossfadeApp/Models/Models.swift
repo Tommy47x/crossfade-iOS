@@ -549,6 +549,13 @@ enum RepeatMode: String, Codable, CaseIterable {
     }
 }
 
+enum BackgroundTheme: String, Codable, CaseIterable, Identifiable {
+    case darkObsidian = "Dark Obsidian"
+    case pureBlackOLED = "Pure Black (OLED)"
+
+    var id: String { rawValue }
+}
+
 enum AccentPreset: String, Codable, CaseIterable, Identifiable {
     case electricBlue = "Electric Cyan"
     case coralPulse = "Coral Pulse"

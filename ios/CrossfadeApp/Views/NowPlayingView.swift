@@ -4,11 +4,25 @@ import UIKit
 struct NowPlayingView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var paletteStore = ArtworkPaletteExtractor.shared
     @Environment(\.dismiss) private var dismiss
 
-    @State private var isScrubbing = false
-    @State private var scrubTime: Double = 0
     @State private var showQueueSheet = false
+    @State private var showSleepSheet = false
+
+    private var accentPrimary: Color {
+        if library.dynamicArtworkColors, let p = paletteStore.currentPalette {
+            return p.primary
+        }
+        return library.accent.primary
+    }
+
+    private var accentSecondary: Color {
+        if library.dynamicArtworkColors, let p = paletteStore.currentPalette {
+            return p.secondary
+        }
+        return library.accent.secondary
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -21,30 +35,49 @@ struct NowPlayingView: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
         }
+        .animation(.easeInOut(duration: 0.4), value: accentPrimary)
         .sheet(isPresented: $showQueueSheet) {
             QueueSheetView()
                 .environmentObject(player)
                 .environmentObject(library)
         }
+        .confirmationDialog("Sleep Timer", isPresented: $showSleepSheet, titleVisibility: .visible) {
+            ForEach(SleepTimerChoice.allCases) { option in
+                Button(option.rawValue) {
+                    player.setSleepTimer(option)
+                }
+            }
+        }
     }
 
     private func blurredArtworkBackdrop(size: CGSize) -> some View {
-        ZStack {
-            CrossfadeTheme.bgDeep
+        let baseBg = CrossfadeTheme.background(for: library.backgroundTheme)
+        return ZStack {
+            baseBg
 
-            if let artURL = player.currentTrack?.highResArtworkURL {
+            if library.backgroundTheme != .pureBlackOLED,
+               let artURL = player.currentTrack?.highResArtworkURL {
                 ArtworkImageView(url: artURL, size: max(size.width, size.height), cornerRadius: 0)
                     .frame(width: size.width, height: size.height)
                     .clipped()
-                    .blur(radius: 58)
+                    .blur(radius: 60)
                     .scaleEffect(1.18)
                     .opacity(0.45)
             }
 
+            if library.dynamicArtworkColors && library.backgroundTheme != .pureBlackOLED {
+                RadialGradient(
+                    colors: [accentPrimary.opacity(0.24), Color.clear],
+                    center: .top,
+                    startRadius: 20,
+                    endRadius: size.height * 0.65
+                )
+            }
+
             LinearGradient(
                 colors: [
-                    Color.black.opacity(0.42),
-                    CrossfadeTheme.bgDeep.opacity(0.90)
+                    Color.black.opacity(library.backgroundTheme == .pureBlackOLED ? 0.92 : 0.38),
+                    baseBg.opacity(0.95)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -74,7 +107,7 @@ struct NowPlayingView: View {
 
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(library.accent.primary)
+                        .fill(accentPrimary)
                         .frame(width: 6, height: 6)
                     Text(player.isCrossfading ? "CROSSFADING" : "NOW PLAYING")
                         .font(.system(size: 11, weight: .heavy, design: .rounded))
@@ -88,16 +121,32 @@ struct NowPlayingView: View {
                 Spacer()
 
                 Button {
-                    showQueueSheet = true
+                    showSleepSheet = true
                 } label: {
-                    Image(systemName: "list.bullet")
+                    Image(systemName: player.sleepTimerChoice != .off ? "moon.stars.fill" : "moon.stars")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(player.sleepTimerChoice != .off ? accentPrimary : .white)
                         .frame(width: 40, height: 40)
                         .glassSurface(cornerRadius: 20)
                 }
             }
             .padding(.top, 14)
+
+            if let rem = player.sleepTimerRemainingSec {
+                Text("Sleep timer: \(formatSec(Double(rem)))")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .glassSurface(cornerRadius: 10)
+                    .foregroundColor(accentPrimary)
+            } else if player.sleepTimerChoice == .endOfTrack {
+                Text("Stopping at end of track")
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .glassSurface(cornerRadius: 10)
+                    .foregroundColor(accentPrimary)
+            }
 
             Spacer(minLength: 4)
 
@@ -107,13 +156,13 @@ struct NowPlayingView: View {
                     size: artSize,
                     cornerRadius: 24
                 )
-                .shadow(color: library.accent.primary.opacity(0.32), radius: 24, x: 0, y: 12)
+                .shadow(color: accentPrimary.opacity(0.32), radius: 24, x: 0, y: 12)
                 .scaleEffect(player.isPlaying ? 1.0 : 0.94)
                 .animation(.spring(response: 0.4, dampingFraction: 0.75), value: player.isPlaying)
 
                 Spacer(minLength: 4)
 
-                // Track info + Like / Offline buttons
+                // Track info + Offline Download / Like buttons
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.title)
@@ -130,11 +179,21 @@ struct NowPlayingView: View {
                     Spacer()
 
                     Button {
-                        Task { await library.downloadTrackOffline(track) }
+                        if library.isDownloaded(track) {
+                            library.removeDownload(track)
+                        } else {
+                            Task { await library.downloadTrackOffline(track) }
+                        }
                     } label: {
-                        Image(systemName: library.isDownloaded(track) ? "arrow.down.circle.fill" : "arrow.down.circle")
-                            .font(.system(size: 22))
-                            .foregroundColor(library.isDownloaded(track) ? library.accent.primary : .white.opacity(0.75))
+                        if library.downloadingIds.contains(track.id) {
+                            ProgressView()
+                                .tint(accentPrimary)
+                                .frame(width: 24, height: 24)
+                        } else {
+                            Image(systemName: library.isDownloaded(track) ? "arrow.down.circle.fill" : "arrow.down.circle")
+                                .font(.system(size: 22))
+                                .foregroundColor(library.isDownloaded(track) ? accentPrimary : .white.opacity(0.75))
+                        }
                     }
 
                     Button {
@@ -142,56 +201,25 @@ struct NowPlayingView: View {
                     } label: {
                         Image(systemName: library.isLiked(track) ? "heart.fill" : "heart")
                             .font(.system(size: 23))
-                            .foregroundColor(library.isLiked(track) ? library.accent.primary : .white.opacity(0.8))
+                            .foregroundColor(library.isLiked(track) ? accentPrimary : .white.opacity(0.8))
                     }
                 }
 
-                if let err = player.playbackError {
+                if let err = player.playbackError ?? library.downloadError {
                     Text(err)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.red.opacity(0.9))
                         .lineLimit(2)
                 }
 
-                // Timeline Scrubber
-                VStack(spacing: 6) {
-                    let sliderMax = max(1.0, player.duration)
-                    Slider(
-                        value: Binding(
-                            get: {
-                                guard player.duration > 0 else { return 0 }
-                                let raw = isScrubbing ? scrubTime : player.currentTime
-                                return min(max(0, raw), sliderMax)
-                            },
-                            set: { newVal in
-                                isScrubbing = true
-                                scrubTime = newVal
-                            }
-                        ),
-                        in: 0...sliderMax,
-                        onEditingChanged: { editing in
-                            if !editing {
-                                player.seek(to: scrubTime)
-                                isScrubbing = false
-                            }
-                        }
-                    )
-                    .tint(library.accent.primary)
-                    .disabled(player.duration <= 0)
-
-                    HStack {
-                        Text(formatSec(isScrubbing ? scrubTime : player.currentTime))
-                        Spacer()
-                        if library.crossfadeSeconds > 0 {
-                            Text("XFADE \(Int(library.crossfadeSeconds))s")
-                                .foregroundColor(library.accent.primary.opacity(0.85))
-                        }
-                        Spacer()
-                        Text(formatSec(player.duration))
+                NowPlayingTimelineView(
+                    progress: player.progress,
+                    accentColor: accentPrimary,
+                    crossfadeSeconds: library.crossfadeSeconds,
+                    onSeek: { target in
+                        player.seek(to: target)
                     }
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundColor(CrossfadeTheme.textMuted)
-                }
+                )
 
                 // Main transport dock
                 HStack(spacing: 26) {
@@ -200,7 +228,7 @@ struct NowPlayingView: View {
                     } label: {
                         Image(systemName: "shuffle")
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundColor(player.isShuffleEnabled ? library.accent.primary : .white.opacity(0.6))
+                            .foregroundColor(player.isShuffleEnabled ? accentPrimary : .white.opacity(0.6))
                     }
 
                     Button {
@@ -218,13 +246,13 @@ struct NowPlayingView: View {
                             Circle()
                                 .fill(
                                     LinearGradient(
-                                        colors: [library.accent.primary, library.accent.secondary],
+                                        colors: [accentPrimary, accentSecondary],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     )
                                 )
                                 .frame(width: 70, height: 70)
-                                .shadow(color: library.accent.primary.opacity(0.45), radius: 14, x: 0, y: 6)
+                                .shadow(color: accentPrimary.opacity(0.45), radius: 14, x: 0, y: 6)
 
                             if player.isBuffering {
                                 ProgressView().tint(.black)
@@ -253,7 +281,7 @@ struct NowPlayingView: View {
                     } label: {
                         Image(systemName: player.repeatMode.iconName)
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundColor(player.repeatMode != .off ? library.accent.primary : .white.opacity(0.6))
+                            .foregroundColor(player.repeatMode != .off ? accentPrimary : .white.opacity(0.6))
                     }
                 }
 
@@ -300,6 +328,65 @@ struct NowPlayingView: View {
     }
 }
 
+// MARK: - Isolated Timeline Scrubber (prevents NowPlayingView full-body redraws 4x/sec)
+
+private struct NowPlayingTimelineView: View {
+    @ObservedObject var progress: PlaybackProgressModel
+    let accentColor: Color
+    let crossfadeSeconds: Double
+    let onSeek: (Double) -> Void
+
+    @State private var isScrubbing = false
+    @State private var scrubTime: Double = 0
+
+    var body: some View {
+        let sliderMax = max(1.0, progress.duration)
+        VStack(spacing: 6) {
+            Slider(
+                value: Binding(
+                    get: {
+                        guard progress.duration > 0 else { return 0 }
+                        let raw = isScrubbing ? scrubTime : progress.currentTime
+                        return min(max(0, raw), sliderMax)
+                    },
+                    set: { newVal in
+                        isScrubbing = true
+                        scrubTime = newVal
+                    }
+                ),
+                in: 0...sliderMax,
+                onEditingChanged: { editing in
+                    if !editing {
+                        onSeek(scrubTime)
+                        isScrubbing = false
+                    }
+                }
+            )
+            .tint(accentColor)
+            .disabled(progress.duration <= 0)
+
+            HStack {
+                Text(formatSec(isScrubbing ? scrubTime : progress.currentTime))
+                Spacer()
+                if crossfadeSeconds > 0 {
+                    Text("XFADE \(Int(crossfadeSeconds))s")
+                        .foregroundColor(accentColor.opacity(0.85))
+                }
+                Spacer()
+                Text(formatSec(progress.duration))
+            }
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundColor(CrossfadeTheme.textMuted)
+        }
+    }
+
+    private func formatSec(_ sec: Double) -> String {
+        guard sec.isFinite && sec > 0 else { return "0:00" }
+        let total = Int(sec)
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
 // MARK: - Up Next Queue Sheet
 
 struct QueueSheetView: View {
@@ -310,7 +397,7 @@ struct QueueSheetView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                CrossfadeTheme.bgDeep.ignoresSafeArea()
+                CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
 
                 ScrollView {
                     LazyVStack(spacing: 6) {

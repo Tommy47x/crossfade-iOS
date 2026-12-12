@@ -4,19 +4,54 @@ import Foundation
 import MediaPlayer
 import UIKit
 
+/// Isolated observable object for high-frequency (0.25s) playback progress updates.
+/// Keeping `currentTime` and `duration` outside `AudioPlayerManager` prevents
+/// Home, Search, Library, and TrackRowView lists from re-rendering 4 times/sec while scrolling.
+@MainActor
+final class PlaybackProgressModel: ObservableObject {
+    @Published var currentTime: Double = 0
+    @Published var duration: Double = 0
+}
+
+enum SleepTimerChoice: String, CaseIterable, Identifiable {
+    case off = "Off"
+    case min15 = "15 min"
+    case min30 = "30 min"
+    case min45 = "45 min"
+    case min60 = "60 min"
+    case endOfTrack = "End of Track"
+
+    var id: String { rawValue }
+
+    var seconds: Int? {
+        switch self {
+        case .off, .endOfTrack: return nil
+        case .min15: return 15 * 60
+        case .min30: return 30 * 60
+        case .min45: return 45 * 60
+        case .min60: return 60 * 60
+        }
+    }
+}
+
 @MainActor
 final class AudioPlayerManager: ObservableObject {
+    // Timeline progress (isolated to avoid list re-renders)
+    let progress = PlaybackProgressModel()
+
     // Queue & Playback State
     @Published private(set) var queue: [Track] = []
     @Published private(set) var currentIndex: Int = -1
     @Published private(set) var isPlaying: Bool = false
     @Published private(set) var isBuffering: Bool = false
     @Published private(set) var isCrossfading: Bool = false
-    @Published private(set) var currentTime: Double = 0
-    @Published private(set) var duration: Double = 0
     @Published var isShuffleEnabled: Bool = false
     @Published var repeatMode: RepeatMode = .off
     @Published var playbackError: String?
+
+    // Sleep Timer
+    @Published private(set) var sleepTimerChoice: SleepTimerChoice = .off
+    @Published private(set) var sleepTimerRemainingSec: Int?
 
     // Navigation presentation
     @Published var showNowPlayingSheet: Bool = false
@@ -26,7 +61,7 @@ final class AudioPlayerManager: ObservableObject {
         return queue[currentIndex]
     }
 
-    // Dual AVPlayer slots for gapless crossfade
+    // Dual AVPlayer slots for gapless crossfade & zero-latency preloading
     private let players: [AVPlayer] = [AVPlayer(), AVPlayer()]
     private var activeSlot: Int = 0
     private var timeObservers: [Any?] = [nil, nil]
@@ -36,7 +71,10 @@ final class AudioPlayerManager: ObservableObject {
     private var timeControlObservers: [NSKeyValueObservation?] = [nil, nil]
     private var crossfadeTimer: Timer?
     private var crossfadeStep: Int = 0
+    private var sleepCountdownTimer: Timer?
+
     private var prefetchedStreams: [String: StreamInfo] = [:]
+    private var preloadedPlayerItem: (videoId: String, item: AVPlayerItem)?
     private var prefetchingId: String?
     private var isFetchingRadio: Bool = false
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
@@ -202,6 +240,42 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
 
+    // MARK: - Sleep Timer
+
+    func setSleepTimer(_ choice: SleepTimerChoice) {
+        sleepCountdownTimer?.invalidate()
+        sleepCountdownTimer = nil
+        sleepTimerChoice = choice
+
+        guard let totalSec = choice.seconds else {
+            sleepTimerRemainingSec = nil
+            return
+        }
+
+        sleepTimerRemainingSec = totalSec
+        sleepCountdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                guard let rem = self.sleepTimerRemainingSec else {
+                    timer.invalidate()
+                    return
+                }
+                if rem <= 1 {
+                    timer.invalidate()
+                    self.sleepCountdownTimer = nil
+                    self.sleepTimerChoice = .off
+                    self.sleepTimerRemainingSec = nil
+                    self.pause()
+                } else {
+                    self.sleepTimerRemainingSec = rem - 1
+                }
+            }
+        }
+    }
+
     // MARK: - Queue & Transport API
 
     func play(track: Track, in contextQueue: [Track]? = nil, presentFullPlayer: Bool = false) {
@@ -281,10 +355,11 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        let maxDur = duration > 0 ? duration : max(seconds, 1)
+        let dur = progress.duration
+        let maxDur = dur > 0 ? dur : max(seconds, 1)
         let clamped = max(0, min(seconds, maxDur))
 
-        if duration > 5 && clamped >= duration - 0.35 {
+        if dur > 5 && clamped >= dur - 0.35 {
             if repeatMode == .one {
                 seek(to: 0)
             } else {
@@ -295,7 +370,7 @@ final class AudioPlayerManager: ObservableObject {
 
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         isSeeking = true
-        currentTime = clamped
+        progress.currentTime = clamped
         players[activeSlot].seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -307,7 +382,7 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func playPrevious() {
-        if currentTime > 3.5 {
+        if progress.currentTime > 3.5 {
             seek(to: 0)
             return
         }
@@ -324,6 +399,12 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func playNext(manual: Bool) {
+        if !manual && sleepTimerChoice == .endOfTrack {
+            sleepTimerChoice = .off
+            sleepTimerRemainingSec = nil
+            pause()
+            return
+        }
         guard !queue.isEmpty else { return }
         if !manual && repeatMode == .one {
             seek(to: 0)
@@ -364,7 +445,7 @@ final class AudioPlayerManager: ObservableObject {
         return nil
     }
 
-    // MARK: - Core Stream Loading & Dual-Player Crossfade
+    // MARK: - Core Stream Loading, Preloading & Dual-Player Crossfade
 
     private func startTrackAtCurrentIndex(useCrossfade: Bool) {
         guard let track = currentTrack else { return }
@@ -378,7 +459,7 @@ final class AudioPlayerManager: ObservableObject {
             players[activeSlot].pause()
         }
 
-        currentTime = 0
+        progress.currentTime = 0
         isSeeking = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         if track.durationSec > 0 {
@@ -387,7 +468,7 @@ final class AudioPlayerManager: ObservableObject {
         } else {
             authoritativeDuration = library?.knownDuration(for: track.id)
         }
-        duration = authoritativeDuration ?? 0
+        progress.duration = authoritativeDuration ?? 0
         pendingStreamToCache = nil
         if !retriedTrackIds.contains(track.id) {
             retriedTrackIds.removeAll()
@@ -399,6 +480,14 @@ final class AudioPlayerManager: ObservableObject {
         if library?.autoRadio == true && currentIndex >= queue.count - 2 {
             Task { await extendQueueWithRadio(seedId: track.id) }
         }
+
+        // Fast zero-ms path: reuse pre-buffered AVPlayerItem if it matches this track.
+        if let pre = preloadedPlayerItem, pre.videoId == track.id {
+            preloadedPlayerItem = nil
+            activatePlayerItem(pre.item, for: track, useCrossfade: useCrossfade)
+            return
+        }
+        preloadedPlayerItem = nil
 
         Task {
             do {
@@ -414,13 +503,13 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
 
-    private func buildPlayerItem(for track: Track) async throws -> AVPlayerItem {
+    private func buildPlayerItem(for track: Track, isPreload: Bool = false) async throws -> AVPlayerItem {
         if let localURL = library?.localAudioURL(for: track.id) {
             let asset = AVURLAsset(
                 url: localURL,
                 options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]
             )
-            if authoritativeDuration == nil {
+            if !isPreload && authoritativeDuration == nil {
                 let vid = track.id
                 Task {
                     if let meta = try? await CoreBridge.shared.fetchMeta(videoId: vid),
@@ -429,7 +518,7 @@ final class AudioPlayerManager: ObservableObject {
                             self.library?.rememberDuration(Double(dur), for: vid)
                             if self.currentTrack?.id == vid {
                                 self.authoritativeDuration = Double(dur)
-                                self.duration = Double(dur)
+                                self.progress.duration = Double(dur)
                                 self.updateNowPlayingInfo()
                             }
                         }
@@ -449,9 +538,9 @@ final class AudioPlayerManager: ObservableObject {
         if let streamDur = stream.durationSec, streamDur > 1 {
             await MainActor.run {
                 self.library?.rememberDuration(streamDur, for: track.id)
-                if self.currentTrack?.id == track.id {
+                if !isPreload && self.currentTrack?.id == track.id {
                     self.authoritativeDuration = streamDur
-                    self.duration = streamDur
+                    self.progress.duration = streamDur
                 }
             }
         }
@@ -460,8 +549,10 @@ final class AudioPlayerManager: ObservableObject {
             throw CoreError.backend("Invalid stream URL")
         }
 
-        // Defer disk caching until AVPlayerItem reaches .readyToPlay so we don't compete for mobile bandwidth.
-        pendingStreamToCache = (track.id, stream)
+        if !isPreload {
+            // Defer disk caching until AVPlayerItem reaches .readyToPlay so we don't compete for mobile bandwidth.
+            pendingStreamToCache = (track.id, stream)
+        }
 
         let options: [String: Any] = [
             "AVURLAssetHTTPHeaderFieldsKey": [
@@ -541,8 +632,7 @@ final class AudioPlayerManager: ObservableObject {
         incoming.replaceCurrentItem(with: item)
         isPlaying = true
 
-        // Only fall back to AVAsset duration if InnerTube metadata had no duration at all
-        // (avoids 0:00 locked slider while still preferring InnerTube over AVPlayer 2x estimates).
+        // Only fall back to AVAsset duration if InnerTube metadata had no duration at all.
         if authoritativeDuration == nil {
             Task {
                 if let cmDur = try? await item.asset.load(.duration) {
@@ -550,7 +640,7 @@ final class AudioPlayerManager: ObservableObject {
                     if secs.isFinite && secs > 1 {
                         await MainActor.run {
                             if self.currentTrack?.id == track.id && self.authoritativeDuration == nil {
-                                self.duration = secs
+                                self.progress.duration = secs
                                 self.updateNowPlayingInfo()
                             }
                         }
@@ -579,6 +669,7 @@ final class AudioPlayerManager: ObservableObject {
         if !retriedTrackIds.contains(track.id) {
             retriedTrackIds.insert(track.id)
             prefetchedStreams.removeValue(forKey: track.id)
+            preloadedPlayerItem = nil
             CoreBridge.shared.resetSession()
             startTrackAtCurrentIndex(useCrossfade: false)
             return
@@ -606,7 +697,6 @@ final class AudioPlayerManager: ObservableObject {
                 }
                 self.crossfadeStep += 1
                 let progress = min(1.0, Float(self.crossfadeStep) / Float(steps))
-                // Equal-power-inspired smooth curve
                 incoming.volume = sin(progress * .pi * 0.5)
                 outgoing.volume = cos(progress * .pi * 0.5)
 
@@ -642,19 +732,19 @@ final class AudioPlayerManager: ObservableObject {
         let secs = time.seconds
         guard secs.isFinite && secs >= 0 else { return }
 
-        // Duration is set exclusively from InnerTube metadata (AVPlayerItem.duration is ~2x on iOS).
-        currentTime = duration > 0 ? min(secs, duration) : secs
+        let dur = progress.duration
+        progress.currentTime = dur > 0 ? min(secs, dur) : secs
 
-        guard duration > 5 else { return }
-        let remaining = duration - currentTime
+        guard dur > 5 else { return }
+        let remaining = dur - progress.currentTime
 
         // Stop/advance cleanly if the underlying stream has trailing silence past authoritative duration.
-        if secs >= duration + 0.35 && isPlaying && !isCrossfading {
+        if secs >= dur + 0.35 && isPlaying && !isCrossfading {
             playNext(manual: false)
             return
         }
 
-        // Prefetch next track stream 16s ahead so crossfade starts instantaneously.
+        // Preload next track AVPlayerItem 16s ahead so skip and crossfade start with zero delay.
         if remaining <= 16.0 && remaining > 1.0 {
             prefetchUpcomingTrackIfNeeded()
         }
@@ -672,15 +762,14 @@ final class AudioPlayerManager: ObservableObject {
         guard let nextIdx = nextTrackIndex(),
               nextIdx >= 0 && nextIdx < queue.count else { return }
         let nextTrack = queue[nextIdx]
-        guard library?.localAudioURL(for: nextTrack.id) == nil,
-              prefetchedStreams[nextTrack.id] == nil,
+        guard preloadedPlayerItem?.videoId != nextTrack.id,
               prefetchingId != nextTrack.id else { return }
 
         prefetchingId = nextTrack.id
         Task {
             defer { if self.prefetchingId == nextTrack.id { self.prefetchingId = nil } }
-            if let info = try? await CoreBridge.shared.resolveAudio(videoId: nextTrack.id) {
-                self.prefetchedStreams[nextTrack.id] = info
+            if let item = try? await buildPlayerItem(for: nextTrack, isPreload: true) {
+                self.preloadedPlayerItem = (nextTrack.id, item)
             }
         }
     }
@@ -700,11 +789,12 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
 
-    // MARK: - Lock Screen / Dynamic Island Metadata
+    // MARK: - Lock Screen / Dynamic Island & Dynamic Palette
 
     private func updateNowPlayingInfo(loadArtwork: Bool = false) {
         guard let track = currentTrack else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            ArtworkPaletteExtractor.shared.reset()
             return
         }
 
@@ -714,8 +804,9 @@ final class AudioPlayerManager: ObservableObject {
         if !track.album.isEmpty {
             info[MPMediaItemPropertyAlbumTitle] = track.album
         }
-        info[MPMediaItemPropertyPlaybackDuration] = duration > 0 ? duration : Double(track.durationSec)
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
+        let dur = progress.duration > 0 ? progress.duration : Double(track.durationSec)
+        info[MPMediaItemPropertyPlaybackDuration] = dur
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress.currentTime
         info[MPNowPlayingInfoPropertyPlaybackRate] = (isPlaying && !isBuffering) ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyIsLiveStream] = false
 
@@ -724,17 +815,24 @@ final class AudioPlayerManager: ObservableObject {
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
 
-        if loadArtwork, artworkCache[track.id] == nil, let artURL = track.highResArtworkURL {
-            let trackId = track.id
-            Task.detached(priority: .utility) {
-                guard let (data, _) = try? await URLSession.shared.data(from: artURL),
-                      let image = UIImage(data: data) else { return }
-                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.artworkCache[trackId] = artwork
-                    if self.currentTrack?.id == trackId {
-                        self.updateNowPlayingInfo(loadArtwork: false)
+        if loadArtwork, let artURL = track.highResArtworkURL {
+            if let memImg = ArtworkCache.shared.image(for: artURL) {
+                ArtworkPaletteExtractor.shared.update(for: track.id, image: memImg)
+            }
+            if artworkCache[track.id] == nil {
+                let trackId = track.id
+                Task.detached(priority: .utility) {
+                    guard let (data, _) = try? await ArtworkCache.imageSession.data(from: artURL),
+                          let image = UIImage(data: data) else { return }
+                    let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        ArtworkCache.shared.store(image, for: artURL)
+                        self.artworkCache[trackId] = artwork
+                        if self.currentTrack?.id == trackId {
+                            ArtworkPaletteExtractor.shared.update(for: trackId, image: image)
+                            self.updateNowPlayingInfo(loadArtwork: false)
+                        }
                     }
                 }
             }
