@@ -380,7 +380,12 @@ final class AudioPlayerManager: ObservableObject {
 
         currentTime = 0
         isSeeking = false
-        authoritativeDuration = track.durationSec > 0 ? Double(track.durationSec) : nil
+        if track.durationSec > 0 {
+            authoritativeDuration = Double(track.durationSec)
+            library?.rememberDuration(Double(track.durationSec), for: track.id)
+        } else {
+            authoritativeDuration = library?.knownDuration(for: track.id)
+        }
         duration = authoritativeDuration ?? 0
         pendingStreamToCache = nil
         if !retriedTrackIds.contains(track.id) {
@@ -420,9 +425,11 @@ final class AudioPlayerManager: ObservableObject {
                     if let meta = try? await CoreBridge.shared.fetchMeta(videoId: vid),
                        let dur = meta.durationSec, dur > 1 {
                         await MainActor.run {
+                            self.library?.rememberDuration(Double(dur), for: vid)
                             if self.currentTrack?.id == vid {
                                 self.authoritativeDuration = Double(dur)
                                 self.duration = Double(dur)
+                                self.updateNowPlayingInfo()
                             }
                         }
                     }
@@ -440,6 +447,7 @@ final class AudioPlayerManager: ObservableObject {
 
         if let streamDur = stream.durationSec, streamDur > 1 {
             await MainActor.run {
+                self.library?.rememberDuration(streamDur, for: track.id)
                 if self.currentTrack?.id == track.id {
                     self.authoritativeDuration = streamDur
                     self.duration = streamDur
@@ -531,23 +539,8 @@ final class AudioPlayerManager: ObservableObject {
         incoming.replaceCurrentItem(with: item)
         isPlaying = true
 
-        // Only fall back to AVAsset duration if InnerTube/track metadata had no duration.
-        // YouTube itag 140 fMP4 streams often report ~2x duration in AVPlayerItem.
-        if authoritativeDuration == nil {
-            Task {
-                if let cmDur = try? await item.asset.load(.duration) {
-                    let secs = cmDur.seconds
-                    if secs.isFinite && secs > 1 {
-                        await MainActor.run {
-                            if self.currentTrack?.id == track.id && self.authoritativeDuration == nil {
-                                self.duration = secs
-                                self.updateNowPlayingInfo()
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // Never trust AVAsset/AVPlayerItem duration for YouTube itag 140 streams:
+        // iOS reports ~2x the real length. Duration comes only from InnerTube metadata.
 
         let fadeDuration = library?.crossfadeSeconds ?? 0
         if useCrossfade && fadeDuration > 0.25 && outgoingSlot != incomingSlot {
@@ -632,21 +625,7 @@ final class AudioPlayerManager: ObservableObject {
         let secs = time.seconds
         guard secs.isFinite && secs >= 0 else { return }
 
-        if let item = players[slot].currentItem {
-            let itemDur = item.duration.seconds
-            if itemDur.isFinite && itemDur > 1 {
-                if let authDur = authoritativeDuration {
-                    // Accept AVPlayerItem duration only if it agrees closely with InnerTube metadata
-                    // (guards against the ~2x itag 140 container duration bug on iOS).
-                    if abs(itemDur - authDur) <= max(6.0, authDur * 0.12) {
-                        duration = itemDur
-                    }
-                } else {
-                    duration = itemDur
-                }
-            }
-        }
-
+        // Duration is set exclusively from InnerTube metadata (AVPlayerItem.duration is ~2x on iOS).
         currentTime = duration > 0 ? min(secs, duration) : secs
 
         guard duration > 5 else { return }

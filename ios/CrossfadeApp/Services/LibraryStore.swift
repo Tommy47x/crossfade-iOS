@@ -29,6 +29,20 @@ final class LibraryStore: ObservableObject {
     @AppStorage("cf_lyrics_lang") var lyricsTranslationLang: String = "ro"
     @AppStorage("cf_accent_preset") var accentPresetRaw: String = AccentPreset.electricBlue.rawValue
 
+    // Authoritative track durations (seconds) learned from InnerTube, keyed by videoId.
+    private var durationCache: [String: Double] = (UserDefaults.standard.dictionary(forKey: "cf_duration_cache") as? [String: Double]) ?? [:]
+
+    func knownDuration(for videoId: String) -> Double? {
+        guard let d = durationCache[videoId], d > 1 else { return nil }
+        return d
+    }
+
+    func rememberDuration(_ seconds: Double, for videoId: String) {
+        guard seconds > 1, !videoId.isEmpty else { return }
+        durationCache[videoId] = seconds
+        UserDefaults.standard.set(durationCache, forKey: "cf_duration_cache")
+    }
+
     var accent: AccentPreset {
         get { AccentPreset(rawValue: accentPresetRaw) ?? .electricBlue }
         set { accentPresetRaw = newValue.rawValue }

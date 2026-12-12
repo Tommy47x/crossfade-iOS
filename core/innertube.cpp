@@ -879,7 +879,9 @@ bool fetch_meta(const std::string &video_id, std::string &json, std::string &err
         return false;
     }
     const std::string author = vd.str("author");
-    const long long length = vd["lengthSeconds"].as_int();
+    long long length = vd["lengthSeconds"].as_int();
+    if (length <= 0)
+        length = std::atoll(vd.str("lengthSeconds").c_str());
     std::string thumb;
     const jsonv::Value &thumbs = vd["thumbnail"]["thumbnails"];
     if (thumbs.is_array())
