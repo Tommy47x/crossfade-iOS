@@ -11,18 +11,25 @@ struct NowPlayingView: View {
     @State private var showQueueSheet = false
 
     var body: some View {
-        ZStack {
-            blurredArtworkBackdrop
+        GeometryReader { geo in
+            ZStack {
+                blurredArtworkBackdrop(size: geo.size)
 
-            if player.showImmersiveLyrics {
-                ImmersiveLyricsView(onMinimize: { dismiss() })
-                    .transition(.opacity)
-            } else {
-                standardPlayerStage
-                    .transition(.opacity)
+                Group {
+                    if player.showImmersiveLyrics {
+                        ImmersiveLyricsView(onMinimize: { dismiss() })
+                            .transition(.opacity)
+                    } else {
+                        standardPlayerStage(width: geo.size.width)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
-        .animation(.easeInOut(duration: 0.25), value: player.showImmersiveLyrics)
+        .animation(.easeInOut(duration: 0.22), value: player.showImmersiveLyrics)
         .sheet(isPresented: $showQueueSheet) {
             QueueSheetView()
                 .environmentObject(player)
@@ -30,38 +37,36 @@ struct NowPlayingView: View {
         }
     }
 
-    private var blurredArtworkBackdrop: some View {
+    private func blurredArtworkBackdrop(size: CGSize) -> some View {
         ZStack {
-            CrossfadeTheme.bgDeep.ignoresSafeArea()
+            CrossfadeTheme.bgDeep
 
             if let artURL = player.currentTrack?.highResArtworkURL {
-                AsyncImage(url: artURL) { phase in
-                    if case .success(let image) = phase {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .blur(radius: 65)
-                            .scaleEffect(1.25)
-                            .opacity(0.45)
-                    }
-                }
-                .ignoresSafeArea()
+                ArtworkImageView(url: artURL, size: max(size.width, size.height), cornerRadius: 0)
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    .blur(radius: 58)
+                    .scaleEffect(1.18)
+                    .opacity(0.45)
             }
 
             LinearGradient(
                 colors: [
-                    Color.black.opacity(0.40),
-                    CrossfadeTheme.bgDeep.opacity(0.88)
+                    Color.black.opacity(0.42),
+                    CrossfadeTheme.bgDeep.opacity(0.90)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .ignoresSafeArea()
         }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .ignoresSafeArea()
     }
 
-    private var standardPlayerStage: some View {
-        VStack(spacing: 22) {
+    private func standardPlayerStage(width: CGFloat) -> some View {
+        let artSize = min(max(width - 68, 180), 310)
+        return VStack(spacing: 18) {
             // Top bar
             HStack {
                 Button {
@@ -70,8 +75,8 @@ struct NowPlayingView: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 18, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 38, height: 38)
-                        .glassSurface(cornerRadius: 19)
+                        .frame(width: 40, height: 40)
+                        .glassSurface(cornerRadius: 20)
                 }
 
                 Spacer()
@@ -97,22 +102,21 @@ struct NowPlayingView: View {
                     Image(systemName: "list.bullet")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 38, height: 38)
-                        .glassSurface(cornerRadius: 19)
+                        .frame(width: 40, height: 40)
+                        .glassSurface(cornerRadius: 20)
                 }
             }
-            .padding(.top, 10)
+            .padding(.top, 14)
 
             Spacer(minLength: 4)
 
             if let track = player.currentTrack {
-                // Album artwork with ambient rim & aura
                 ArtworkImageView(
                     url: track.highResArtworkURL,
-                    size: min(UIScreen.main.bounds.width - 64, 320),
-                    cornerRadius: 26
+                    size: artSize,
+                    cornerRadius: 24
                 )
-                .shadow(color: library.accent.primary.opacity(0.32), radius: 28, x: 0, y: 16)
+                .shadow(color: library.accent.primary.opacity(0.32), radius: 24, x: 0, y: 12)
                 .scaleEffect(player.isPlaying ? 1.0 : 0.94)
                 .animation(.spring(response: 0.4, dampingFraction: 0.75), value: player.isPlaying)
 
@@ -122,12 +126,12 @@ struct NowPlayingView: View {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.title)
-                            .font(.system(size: 22, weight: .heavy, design: .rounded))
+                            .font(.system(size: 21, weight: .heavy, design: .rounded))
                             .foregroundColor(.white)
                             .lineLimit(1)
 
                         Text(track.artist)
-                            .font(.system(size: 16, weight: .medium))
+                            .font(.system(size: 15, weight: .medium))
                             .foregroundColor(CrossfadeTheme.textSecondary)
                             .lineLimit(1)
                     }
@@ -158,17 +162,21 @@ struct NowPlayingView: View {
                         .lineLimit(2)
                 }
 
-                // Scrubber
+                // Timeline Scrubber
                 VStack(spacing: 6) {
+                    let sliderMax = max(1.0, player.duration)
                     Slider(
                         value: Binding(
-                            get: { isScrubbing ? scrubTime : player.currentTime },
+                            get: {
+                                let raw = isScrubbing ? scrubTime : player.currentTime
+                                return min(max(0, raw), sliderMax)
+                            },
                             set: { newVal in
                                 isScrubbing = true
                                 scrubTime = newVal
                             }
                         ),
-                        in: 0...max(1, player.duration),
+                        in: 0...sliderMax,
                         onEditingChanged: { editing in
                             if !editing {
                                 player.seek(to: scrubTime)
@@ -177,6 +185,7 @@ struct NowPlayingView: View {
                         }
                     )
                     .tint(library.accent.primary)
+                    .disabled(player.duration <= 0)
 
                     HStack {
                         Text(formatSec(isScrubbing ? scrubTime : player.currentTime))
@@ -222,14 +231,14 @@ struct NowPlayingView: View {
                                         endPoint: .bottomTrailing
                                     )
                                 )
-                                .frame(width: 72, height: 72)
+                                .frame(width: 70, height: 70)
                                 .shadow(color: library.accent.primary.opacity(0.45), radius: 14, x: 0, y: 6)
 
                             if player.isBuffering {
                                 ProgressView().tint(.black)
                             } else {
                                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 28, weight: .black))
+                                    .font(.system(size: 27, weight: .black))
                                     .foregroundColor(.black)
                             }
                         }
@@ -257,7 +266,7 @@ struct NowPlayingView: View {
                 }
 
                 // Bottom quick actions: Immersive Lyrics & Radio
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     Button {
                         player.showImmersiveLyrics = true
                     } label: {
@@ -280,16 +289,16 @@ struct NowPlayingView: View {
                             Text("Radio")
                                 .font(.system(size: 14, weight: .bold))
                         }
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 18)
                         .padding(.vertical, 12)
                         .glassSurface(cornerRadius: 16)
                         .foregroundColor(.white)
                     }
                 }
-                .padding(.bottom, 12)
+                .padding(.bottom, 14)
             }
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 22)
     }
 
     private func formatSec(_ sec: Double) -> String {

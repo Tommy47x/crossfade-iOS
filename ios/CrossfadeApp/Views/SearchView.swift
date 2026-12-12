@@ -12,6 +12,7 @@ struct SearchView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
 
+    @FocusState private var isSearchFocused: Bool
     @State private var query: String = ""
     @State private var submittedQuery: String = ""
     @State private var filter: SearchFilter = .all
@@ -33,7 +34,7 @@ struct SearchView: View {
                     }
 
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 18) {
+                        LazyVStack(alignment: .leading, spacing: 12) {
                             if isSearching {
                                 HStack {
                                     Spacer()
@@ -54,6 +55,7 @@ struct SearchView: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, player.currentTrack != nil ? 110 : 32)
                     }
+                    .scrollDismissesKeyboard(.interactively)
                 }
             }
             .navigationTitle("Search")
@@ -66,32 +68,46 @@ struct SearchView: View {
 
     private var searchInputBar: some View {
         HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundColor(CrossfadeTheme.textSecondary)
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundColor(CrossfadeTheme.textSecondary)
 
-            TextField("Songs, artists, albums…", text: $query)
-                .textInputAutocapitalization(.never)
-                .disableAutocorrection(true)
-                .submitLabel(.search)
-                .onSubmit {
-                    Task { await performSearch(query) }
-                }
+                TextField("Songs, artists, albums…", text: $query)
+                    .focused($isSearchFocused)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .submitLabel(.search)
+                    .onSubmit {
+                        isSearchFocused = false
+                        Task { await performSearch(query) }
+                    }
 
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    submittedQuery = ""
-                    results = nil
-                    suggestions = nil
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(CrossfadeTheme.textMuted)
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                        submittedQuery = ""
+                        results = nil
+                        suggestions = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(CrossfadeTheme.textMuted)
+                    }
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .cardSurface(cornerRadius: 14)
+
+            if isSearchFocused {
+                Button("Cancel") {
+                    isSearchFocused = false
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(library.accent.primary)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .glassSurface(cornerRadius: 14)
+        .animation(.easeOut(duration: 0.18), value: isSearchFocused)
         .padding(.horizontal, 16)
     }
 
@@ -101,6 +117,7 @@ struct SearchView: View {
                 ForEach(SearchFilter.allCases) { item in
                     let active = (filter == item)
                     Button {
+                        isSearchFocused = false
                         filter = item
                     } label: {
                         Text(item.rawValue)
@@ -142,49 +159,45 @@ struct SearchView: View {
     @ViewBuilder
     private func suggestionsContent(_ sugg: SuggestResponse) -> some View {
         if !sugg.queries.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Suggestions")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(CrossfadeTheme.textMuted)
+            Text("Suggestions")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(CrossfadeTheme.textMuted)
+                .padding(.top, 4)
 
-                ForEach(sugg.queries) { sq in
-                    Button {
-                        query = sq.text
-                        Task { await performSearch(sq.text) }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: sq.history ? "clock.arrow.circlepath" : "magnifyingglass")
-                                .foregroundColor(CrossfadeTheme.textSecondary)
-                            Text(sq.text)
-                                .font(.system(size: 15))
-                                .foregroundColor(.white)
-                            Spacer()
-                            Image(systemName: "arrow.up.left")
-                                .font(.system(size: 12))
-                                .foregroundColor(CrossfadeTheme.textMuted)
-                        }
-                        .padding(.vertical, 9)
-                        .padding(.horizontal, 12)
+            ForEach(sugg.queries) { sq in
+                Button {
+                    query = sq.text
+                    isSearchFocused = false
+                    Task { await performSearch(sq.text) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: sq.history ? "clock.arrow.circlepath" : "magnifyingglass")
+                            .foregroundColor(CrossfadeTheme.textSecondary)
+                        Text(sq.text)
+                            .font(.system(size: 15))
+                            .foregroundColor(.white)
+                        Spacer()
+                        Image(systemName: "arrow.up.left")
+                            .font(.system(size: 12))
+                            .foregroundColor(CrossfadeTheme.textMuted)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
+                    .cardSurface(cornerRadius: 12)
                 }
+                .buttonStyle(.plain)
             }
-            .padding(8)
-            .glassSurface(cornerRadius: 16)
         }
 
         if !sugg.items.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Direct Matches")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(CrossfadeTheme.textMuted)
+            Text("Direct Matches")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(CrossfadeTheme.textMuted)
+                .padding(.top, 6)
 
-                ForEach(sugg.items) { item in
-                    suggestionItemRow(item)
-                }
+            ForEach(sugg.items) { item in
+                suggestionItemRow(item)
             }
-            .padding(10)
-            .glassSurface(cornerRadius: 16)
         }
     }
 
@@ -206,6 +219,7 @@ struct SearchView: View {
             .buttonStyle(.plain)
         } else {
             Button {
+                isSearchFocused = false
                 let track = Track(
                     id: item.id,
                     title: item.title,
@@ -243,7 +257,8 @@ struct SearchView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(CrossfadeTheme.textMuted)
         }
-        .padding(.vertical, 4)
+        .padding(10)
+        .cardSurface(cornerRadius: 12)
     }
 
     @ViewBuilder
@@ -253,122 +268,115 @@ struct SearchView: View {
         }
 
         if (filter == .all || filter == .songs), !res.songs.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Songs")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+            Text("Songs")
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+                .padding(.top, 4)
 
-                VStack(spacing: 4) {
-                    ForEach(res.songs) { song in
-                        TrackRowView(track: song) {
-                            player.play(track: song, in: res.songs)
-                        }
-                    }
+            ForEach(res.songs) { song in
+                TrackRowView(track: song) {
+                    isSearchFocused = false
+                    player.play(track: song, in: res.songs)
                 }
-                .padding(8)
-                .glassSurface(cornerRadius: 18)
             }
         }
 
         if (filter == .all || filter == .albums), !res.albums.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Albums")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+            Text("Albums")
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+                .padding(.top, 6)
 
-                ForEach(res.albums) { album in
-                    NavigationLink {
-                        AlbumDetailView(browseId: album.browseId, initialTitle: album.title)
-                    } label: {
-                        HStack(spacing: 12) {
-                            ArtworkImageView(url: album.highResArtworkURL, size: 56, cornerRadius: 10, fallbackIcon: "opticaldisc")
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(album.title)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundColor(.white)
-                                    .lineLimit(1)
-                                Text([album.artist, album.year].filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.system(size: 13))
-                                    .foregroundColor(CrossfadeTheme.textSecondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .foregroundColor(CrossfadeTheme.textMuted)
+            ForEach(res.albums) { album in
+                NavigationLink {
+                    AlbumDetailView(browseId: album.browseId, initialTitle: album.title)
+                } label: {
+                    HStack(spacing: 12) {
+                        ArtworkImageView(url: album.highResArtworkURL, size: 56, cornerRadius: 10, fallbackIcon: "opticaldisc")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(album.title)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                            Text([album.artist, album.year].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.system(size: 13))
+                                .foregroundColor(CrossfadeTheme.textSecondary)
+                                .lineLimit(1)
                         }
-                        .padding(10)
-                        .glassSurface(cornerRadius: 14)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .foregroundColor(CrossfadeTheme.textMuted)
                     }
-                    .buttonStyle(.plain)
+                    .padding(10)
+                    .cardSurface(cornerRadius: 14)
                 }
+                .buttonStyle(.plain)
             }
         }
 
         if (filter == .all || filter == .artists), !res.artists.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Artists")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+            Text("Artists")
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+                .padding(.top, 6)
 
-                ForEach(res.artists) { artist in
-                    NavigationLink {
-                        ArtistDetailView(browseId: artist.browseId, initialName: artist.name)
-                    } label: {
-                        HStack(spacing: 12) {
-                            ArtworkImageView(url: artist.highResArtworkURL, size: 54, cornerRadius: 27, fallbackIcon: "person.wave.2")
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(artist.name)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundColor(.white)
-                                if !artist.subscribers.isEmpty {
-                                    Text(artist.subscribers)
-                                        .font(.system(size: 12))
-                                        .foregroundColor(CrossfadeTheme.textSecondary)
-                                }
+            ForEach(res.artists) { artist in
+                NavigationLink {
+                    ArtistDetailView(browseId: artist.browseId, initialName: artist.name)
+                } label: {
+                    HStack(spacing: 12) {
+                        ArtworkImageView(url: artist.highResArtworkURL, size: 54, cornerRadius: 27, fallbackIcon: "person.wave.2")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(artist.name)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.white)
+                            if !artist.subscribers.isEmpty {
+                                Text(artist.subscribers)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(CrossfadeTheme.textSecondary)
                             }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .foregroundColor(CrossfadeTheme.textMuted)
                         }
-                        .padding(10)
-                        .glassSurface(cornerRadius: 14)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .foregroundColor(CrossfadeTheme.textMuted)
                     }
-                    .buttonStyle(.plain)
+                    .padding(10)
+                    .cardSurface(cornerRadius: 14)
                 }
+                .buttonStyle(.plain)
             }
         }
     }
 
     @ViewBuilder
     private func topResultCard(_ top: SearchTopCard, songsContext: [Track]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Top Result")
-                .font(.system(size: 18, weight: .bold, design: .rounded))
-                .foregroundColor(.white)
+        Text("Top Result")
+            .font(.system(size: 18, weight: .bold, design: .rounded))
+            .foregroundColor(.white)
 
-            if top.kind == "album" {
-                NavigationLink {
-                    AlbumDetailView(browseId: top.id, initialTitle: top.title)
-                } label: {
-                    topCardBody(top)
-                }
-                .buttonStyle(.plain)
-            } else if top.kind == "artist" {
-                NavigationLink {
-                    ArtistDetailView(browseId: top.id, initialName: top.title)
-                } label: {
-                    topCardBody(top)
-                }
-                .buttonStyle(.plain)
-            } else if let track = top.asTrack() {
-                Button {
-                    let list = [track] + songsContext.filter { $0.id != track.id }
-                    player.play(track: track, in: list, presentFullPlayer: true)
-                } label: {
-                    topCardBody(top)
-                }
-                .buttonStyle(.plain)
+        if top.kind == "album" {
+            NavigationLink {
+                AlbumDetailView(browseId: top.id, initialTitle: top.title)
+            } label: {
+                topCardBody(top)
             }
+            .buttonStyle(.plain)
+        } else if top.kind == "artist" {
+            NavigationLink {
+                ArtistDetailView(browseId: top.id, initialName: top.title)
+            } label: {
+                topCardBody(top)
+            }
+            .buttonStyle(.plain)
+        } else if let track = top.asTrack() {
+            Button {
+                isSearchFocused = false
+                let list = [track] + songsContext.filter { $0.id != track.id }
+                player.play(track: track, in: list, presentFullPlayer: true)
+            } label: {
+                topCardBody(top)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -376,8 +384,8 @@ struct SearchView: View {
         HStack(spacing: 14) {
             ArtworkImageView(
                 url: URL(string: (top.thumbnailUrl ?? "").replacingOccurrences(of: "w120-h120", with: "w544-h544")),
-                size: 76,
-                cornerRadius: top.kind == "artist" ? 38 : 14
+                size: 74,
+                cornerRadius: top.kind == "artist" ? 37 : 14
             )
             VStack(alignment: .leading, spacing: 5) {
                 Text(top.kind.uppercased())
@@ -406,7 +414,7 @@ struct SearchView: View {
                 .foregroundColor(library.accent.primary)
         }
         .padding(14)
-        .glassSurface(cornerRadius: 18, highlightOpacity: 0.20)
+        .cardSurface(cornerRadius: 18)
     }
 
     private func fetchSuggestionsDebounced(for raw: String) async {

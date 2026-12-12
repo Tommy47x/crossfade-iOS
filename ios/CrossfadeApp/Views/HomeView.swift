@@ -17,7 +17,7 @@ struct HomeView: View {
                 ambientBackdrop
 
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 18) {
                         headerHero
 
                         if !library.isAuthenticated {
@@ -28,7 +28,13 @@ struct HomeView: View {
                             recentQuickStrip
                         }
 
-                        feedSection
+                        feedHeader
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+
+                    LazyVStack(spacing: 6) {
+                        feedRows
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -167,8 +173,8 @@ struct HomeView: View {
                         Button {
                             player.play(track: item, in: Array(library.history.prefix(25)))
                         } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ArtworkImageView(url: item.highResArtworkURL, size: 118, cornerRadius: 14)
+                            VStack(alignment: .leading, spacing: 6) {
+                                ArtworkImageView(url: item.highResArtworkURL, size: 96, cornerRadius: 12)
                                 Text(item.title)
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(.white)
@@ -178,7 +184,7 @@ struct HomeView: View {
                                     .foregroundColor(CrossfadeTheme.textSecondary)
                                     .lineLimit(1)
                             }
-                            .frame(width: 118)
+                            .frame(width: 96)
                         }
                         .buttonStyle(.plain)
                     }
@@ -187,78 +193,75 @@ struct HomeView: View {
         }
     }
 
+    private var feedHeader: some View {
+        HStack {
+            Text("Recommended Tracks")
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+            Spacer()
+            if isLoading {
+                ProgressView().tint(library.accent.primary)
+            }
+        }
+    }
+
     @ViewBuilder
-    private var feedSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Recommended Tracks")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-                Spacer()
-                if isLoading {
-                    ProgressView().tint(library.accent.primary)
+    private var feedRows: some View {
+        if let err = errorMessage, tracks.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 28))
+                    .foregroundColor(CrossfadeTheme.textMuted)
+                Text(err)
+                    .font(.system(size: 13))
+                    .foregroundColor(CrossfadeTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                Button("Retry") {
+                    Task { await loadHomeFeed(force: true) }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
+            .cardSurface()
+        } else if tracks.isEmpty && isLoading {
+            VStack(spacing: 14) {
+                ProgressView()
+                    .scaleEffect(1.1)
+                    .tint(library.accent.primary)
+                Text("Loading your music stage…")
+                    .font(.system(size: 13))
+                    .foregroundColor(CrossfadeTheme.textSecondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 48)
+        } else {
+            ForEach(tracks) { track in
+                TrackRowView(track: track) {
+                    player.play(track: track, in: tracks)
                 }
             }
 
-            if let err = errorMessage, tracks.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "wifi.exclamationmark")
-                        .font(.system(size: 28))
-                        .foregroundColor(CrossfadeTheme.textMuted)
-                    Text(err)
-                        .font(.system(size: 13))
-                        .foregroundColor(CrossfadeTheme.textSecondary)
-                        .multilineTextAlignment(.center)
-                    Button("Retry") {
-                        Task { await loadHomeFeed(force: true) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 36)
-                .glassSurface()
-            } else if tracks.isEmpty && isLoading {
-                VStack(spacing: 14) {
-                    ProgressView()
-                        .scaleEffect(1.1)
-                        .tint(library.accent.primary)
-                    Text("Loading your music stage…")
-                        .font(.system(size: 13))
-                        .foregroundColor(CrossfadeTheme.textSecondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 48)
-            } else {
-                VStack(spacing: 4) {
-                    ForEach(tracks) { track in
-                        TrackRowView(track: track) {
-                            player.play(track: track, in: tracks)
+            if let token = continuation, !token.isEmpty {
+                Button {
+                    Task { await loadMore(token: token) }
+                } label: {
+                    HStack {
+                        Spacer()
+                        if isLoadingMore {
+                            ProgressView().tint(library.accent.primary)
+                        } else {
+                            Text("Load More Recommendations")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(library.accent.primary)
                         }
+                        Spacer()
                     }
+                    .padding(.vertical, 14)
+                    .cardSurface(cornerRadius: 14)
                 }
-                .padding(8)
-                .glassSurface(cornerRadius: 20)
-
-                if let token = continuation, !token.isEmpty {
-                    Button {
-                        Task { await loadMore(token: token) }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if isLoadingMore {
-                                ProgressView().tint(library.accent.primary)
-                            } else {
-                                Text("Load More Recommendations")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(library.accent.primary)
-                            }
-                            Spacer()
-                        }
-                        .padding(.vertical, 14)
-                        .glassSurface(cornerRadius: 14)
-                    }
-                    .disabled(isLoadingMore)
-                }
+                .disabled(isLoadingMore)
+                .padding(.top, 6)
             }
         }
     }

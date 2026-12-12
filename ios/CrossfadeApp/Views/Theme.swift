@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 
 enum CrossfadeTheme {
     static let bgDeep = Color(red: 0.04, green: 0.045, blue: 0.075)
     static let bgElevated = Color(red: 0.085, green: 0.095, blue: 0.145)
+    static let cardFill = Color(red: 0.095, green: 0.105, blue: 0.160).opacity(0.78)
     static let glassFill = Color.white.opacity(0.065)
     static let glassBorder = Color.white.opacity(0.13)
     static let textPrimary = Color.white
@@ -10,6 +12,24 @@ enum CrossfadeTheme {
     static let textMuted = Color.white.opacity(0.40)
 }
 
+// Fast GPU-friendly card surface (no full-screen blur recompute during scroll)
+struct CardSurfaceModifier: ViewModifier {
+    var cornerRadius: CGFloat = 18
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(CrossfadeTheme.cardFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+            )
+    }
+}
+
+// Frosted material surface reserved for compact floating HUD elements only
 struct GlassSurfaceModifier: ViewModifier {
     var cornerRadius: CGFloat = 18
     var highlightOpacity: Double = 0.14
@@ -42,12 +62,35 @@ struct GlassSurfaceModifier: ViewModifier {
 }
 
 extension View {
+    func cardSurface(cornerRadius: CGFloat = 18) -> some View {
+        modifier(CardSurfaceModifier(cornerRadius: cornerRadius))
+    }
+
     func glassSurface(cornerRadius: CGFloat = 18, highlightOpacity: Double = 0.14) -> some View {
         modifier(GlassSurfaceModifier(cornerRadius: cornerRadius, highlightOpacity: highlightOpacity))
     }
 }
 
-// MARK: - Artwork Thumbnail View
+// MARK: - In-Memory Cached Artwork Loader (120fps smooth scrolling)
+
+final class ArtworkCache {
+    static let shared = ArtworkCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 300
+        cache.totalCostLimit = 90 * 1024 * 1024
+    }
+
+    func image(for url: URL) -> UIImage? {
+        cache.object(forKey: url.absoluteString as NSString)
+    }
+
+    func store(_ image: UIImage, for url: URL) {
+        let cost = Int(image.size.width * image.size.height * image.scale * 4)
+        cache.setObject(image, forKey: url.absoluteString as NSString, cost: max(1, cost))
+    }
+}
 
 struct ArtworkImageView: View {
     let url: URL?
@@ -55,14 +98,15 @@ struct ArtworkImageView: View {
     var cornerRadius: CGFloat = 10
     var fallbackIcon: String = "music.note"
 
+    @State private var loadedImage: UIImage?
+
     var body: some View {
-        AsyncImage(url: url) { phase in
-            switch phase {
-            case .success(let image):
-                image
+        Group {
+            if let img = cachedOrLoadedImage {
+                Image(uiImage: img)
                     .resizable()
                     .scaledToFill()
-            default:
+            } else {
                 ZStack {
                     LinearGradient(
                         colors: [
@@ -73,8 +117,8 @@ struct ArtworkImageView: View {
                         endPoint: .bottomTrailing
                     )
                     Image(systemName: fallbackIcon)
-                        .font(.system(size: size * 0.36, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.45))
+                        .font(.system(size: max(14, size * 0.34), weight: .semibold))
+                        .foregroundColor(.white.opacity(0.42))
                 }
             }
         }
@@ -82,12 +126,49 @@ struct ArtworkImageView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
         )
+        .task(id: url) {
+            await loadIfNeeded()
+        }
+    }
+
+    private var cachedOrLoadedImage: UIImage? {
+        if let loadedImage { return loadedImage }
+        if let url, let cached = ArtworkCache.shared.image(for: url) {
+            return cached
+        }
+        return nil
+    }
+
+    private func loadIfNeeded() async {
+        guard let url else {
+            loadedImage = nil
+            return
+        }
+        if let cached = ArtworkCache.shared.image(for: url) {
+            loadedImage = cached
+            return
+        }
+        loadedImage = nil
+        do {
+            let (data, resp) = try await URLSession.shared.data(from: url)
+            if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
+                return
+            }
+            if let image = UIImage(data: data) {
+                ArtworkCache.shared.store(image, for: url)
+                await MainActor.run {
+                    self.loadedImage = image
+                }
+            }
+        } catch {
+            // Leave placeholder cleanly on transient errors or cancellation
+        }
     }
 }
 
-// MARK: - Reusable Track Row
+// MARK: - Lightweight Reusable Track Row
 
 struct TrackRowView: View {
     let track: Track
@@ -161,21 +242,18 @@ struct TrackRowView: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(CrossfadeTheme.textSecondary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .padding(.horizontal, 10)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isCurrent ? library.accent.primary.opacity(0.12) : Color.clear)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isCurrent ? library.accent.primary.opacity(0.14) : CrossfadeTheme.cardFill)
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
-        .contextMenu {
-            trackMenuItems
-        }
         .sheet(isPresented: $showPlaylistPicker) {
             AddToPlaylistSheet(track: track)
         }

@@ -259,10 +259,15 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
+        let maxDur = duration > 0 ? duration : max(seconds, 1)
+        let clamped = max(0, min(seconds, maxDur))
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
-        players[activeSlot].seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         currentTime = clamped
+        players[activeSlot].seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.updateNowPlayingInfo()
+            }
+        }
         updateNowPlayingInfo()
     }
 
@@ -420,6 +425,21 @@ final class AudioPlayerManager: ObservableObject {
         incoming.replaceCurrentItem(with: item)
         isBuffering = false
         isPlaying = true
+
+        // Populate exact duration from AVAsset asynchronously (critical when track.durationSec == 0)
+        Task {
+            if let cmDur = try? await item.asset.load(.duration) {
+                let secs = cmDur.seconds
+                if secs.isFinite && secs > 1 {
+                    await MainActor.run {
+                        if self.currentTrack?.id == track.id {
+                            self.duration = secs
+                            self.updateNowPlayingInfo()
+                        }
+                    }
+                }
+            }
+        }
 
         let fadeDuration = library?.crossfadeSeconds ?? 0
         if useCrossfade && fadeDuration > 0.25 && outgoingSlot != incomingSlot {

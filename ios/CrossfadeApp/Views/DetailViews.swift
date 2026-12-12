@@ -73,7 +73,7 @@ struct AlbumDetailView: View {
                             }
                         }
 
-                        VStack(spacing: 4) {
+                        LazyVStack(spacing: 6) {
                             ForEach(Array(album.tracks.enumerated()), id: \.element.id) { idx, track in
                                 TrackRowView(
                                     track: track,
@@ -83,8 +83,6 @@ struct AlbumDetailView: View {
                                 }
                             }
                         }
-                        .padding(8)
-                        .glassSurface(cornerRadius: 18)
                     }
                     .padding(16)
                     .padding(.bottom, player.currentTrack != nil ? 110 : 32)
@@ -204,15 +202,13 @@ struct ArtistDetailView: View {
                                     .font(.system(size: 18, weight: .bold, design: .rounded))
                                     .foregroundColor(.white)
 
-                                VStack(spacing: 4) {
+                                LazyVStack(spacing: 6) {
                                     ForEach(artist.songs) { track in
                                         TrackRowView(track: track) {
                                             player.play(track: track, in: artist.songs)
                                         }
                                     }
                                 }
-                                .padding(8)
-                                .glassSurface(cornerRadius: 18)
                             }
                         }
 
@@ -333,15 +329,13 @@ struct RemotePlaylistDetailView: View {
                             }
                         }
 
-                        VStack(spacing: 4) {
-                            ForEach(pl.tracks) { track in
+                        LazyVStack(spacing: 6) {
+                            ForEach(Array(pl.tracks.enumerated()), id: \.offset) { _, track in
                                 TrackRowView(track: track) {
                                     player.play(track: track, in: pl.tracks)
                                 }
                             }
                         }
-                        .padding(8)
-                        .glassSurface(cornerRadius: 18)
                     }
                     .padding(16)
                     .padding(.bottom, player.currentTrack != nil ? 110 : 32)
@@ -423,8 +417,8 @@ struct LocalPlaylistDetailView: View {
                                 .foregroundColor(CrossfadeTheme.textSecondary)
                                 .padding(.top, 40)
                         } else {
-                            VStack(spacing: 4) {
-                                ForEach(pl.tracks) { track in
+                            LazyVStack(spacing: 6) {
+                                ForEach(Array(pl.tracks.enumerated()), id: \.offset) { _, track in
                                     HStack {
                                         TrackRowView(track: track) {
                                             player.play(track: track, in: pl.tracks)
@@ -439,8 +433,6 @@ struct LocalPlaylistDetailView: View {
                                     }
                                 }
                             }
-                            .padding(8)
-                            .glassSurface(cornerRadius: 18)
                         }
                     }
                     .padding(16)

@@ -5,13 +5,16 @@ import SwiftUI
 // - Generous vertical line spacing + frosted translation/romanization pill (zero overlap)
 // - Word-timed karaoke glow when Unison TTML/LRC word timings are present
 // - Tap any synced lyric line to seek directly
-// - Floating liquid-glass control dock at the bottom
+// - Built-in timeline scrubber + clear Close Lyrics / Minimize buttons
 struct ImmersiveLyricsView: View {
     var onMinimize: (() -> Void)? = nil
 
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
+
+    @State private var isScrubbing = false
+    @State private var scrubTime: Double = 0
 
     private var activeIndex: Int? {
         player.activeLyricIndex(at: player.currentTime)
@@ -20,15 +23,19 @@ struct ImmersiveLyricsView: View {
     var body: some View {
         VStack(spacing: 0) {
             topStageHeader
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 8)
 
             lyricsStageBody
 
-            floatingGlassDock
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
+            VStack(spacing: 10) {
+                timelineBar
+                floatingGlassDock
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 6)
+            .padding(.bottom, 16)
         }
     }
 
@@ -51,31 +58,29 @@ struct ImmersiveLyricsView: View {
             }
 
             if let track = player.currentTrack {
-                ArtworkImageView(url: track.highResArtworkURL, size: 46, cornerRadius: 12)
-                    .shadow(color: library.accent.primary.opacity(0.35), radius: 10)
+                ArtworkImageView(url: track.highResArtworkURL, size: 42, cornerRadius: 10)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    // Fixed-anchor NOW PLAYING badge (dot pulse never shifts label text!)
                     HStack(spacing: 6) {
                         ZStack {
                             Circle()
                                 .fill(library.accent.primary.opacity(player.isPlaying ? 0.35 : 0.1))
-                                .frame(width: 12, height: 12)
+                                .frame(width: 11, height: 11)
                                 .scaleEffect(player.isPlaying ? 1.15 : 0.85)
                             Circle()
                                 .fill(library.accent.primary)
-                                .frame(width: 6, height: 6)
+                                .frame(width: 5, height: 5)
                         }
-                        .frame(width: 14, height: 14)
+                        .frame(width: 12, height: 12)
 
                         Text("NOW PLAYING")
-                            .font(.system(size: 10, weight: .heavy, design: .rounded))
-                            .tracking(1.1)
+                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .tracking(1.0)
                             .foregroundColor(library.accent.primary)
                     }
 
                     Text(track.title)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundColor(.white)
                         .lineLimit(1)
 
@@ -86,16 +91,21 @@ struct ImmersiveLyricsView: View {
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             Button {
                 player.showImmersiveLyrics = false
             } label: {
-                Image(systemName: "pip.exit")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(width: 38, height: 38)
-                    .glassSurface(cornerRadius: 19)
+                HStack(spacing: 5) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("Player")
+                        .font(.system(size: 12, weight: .bold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .glassSurface(cornerRadius: 16)
             }
         }
     }
@@ -118,7 +128,7 @@ struct ImmersiveLyricsView: View {
         } else if let payload = player.lyrics, !payload.none, !payload.lines.isEmpty {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 26) {
+                    LazyVStack(alignment: .leading, spacing: 24) {
                         if !payload.source.isEmpty {
                             HStack(spacing: 8) {
                                 Text(payload.synced ? "SYNCED · \(payload.source.uppercased())" : payload.source.uppercased())
@@ -138,7 +148,7 @@ struct ImmersiveLyricsView: View {
                                         .clipShape(Capsule())
                                 }
                             }
-                            .padding(.top, 8)
+                            .padding(.top, 6)
                         }
 
                         ForEach(payload.lines) { line in
@@ -154,10 +164,10 @@ struct ImmersiveLyricsView: View {
                             .id(line.index)
                         }
 
-                        Spacer(minLength: 120)
+                        Spacer(minLength: 90)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 20)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
                 }
                 .onChange(of: activeIndex) { newIdx in
                     guard let idx = newIdx else { return }
@@ -199,15 +209,16 @@ struct ImmersiveLyricsView: View {
                 wordTimedText(words: words)
             } else {
                 Text(line.text)
-                    .font(.system(size: isActive ? 25 : 20, weight: isActive ? .heavy : .semibold, design: .rounded))
+                    .font(.system(size: isActive ? 24 : 19, weight: isActive ? .heavy : .semibold, design: .rounded))
                     .foregroundColor(
                         isActive
                             ? .white
-                            : (isPast ? Color.white.opacity(0.32) : Color.white.opacity(0.50))
+                            : (isPast ? Color.white.opacity(0.32) : Color.white.opacity(0.52))
                     )
+                    .fixedSize(horizontal: false, vertical: true)
                     .shadow(
-                        color: isActive ? library.accent.primary.opacity(0.50) : .clear,
-                        radius: 12
+                        color: isActive ? library.accent.primary.opacity(0.45) : .clear,
+                        radius: 10
                     )
             }
 
@@ -224,6 +235,7 @@ struct ImmersiveLyricsView: View {
                                 .foregroundColor(
                                     isActive ? library.accent.primary.opacity(0.95) : Color.white.opacity(0.36)
                                 )
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         if !trans.isEmpty {
                             Text(trans)
@@ -231,6 +243,7 @@ struct ImmersiveLyricsView: View {
                                 .foregroundColor(
                                     isActive ? Color.white.opacity(0.88) : Color.white.opacity(0.40)
                                 )
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .padding(.horizontal, 11)
@@ -265,14 +278,49 @@ struct ImmersiveLyricsView: View {
         for word in words {
             let sung = nowMs >= word.s
             let piece = Text(word.text)
-                .font(.system(size: 25, weight: .heavy, design: .rounded))
+                .font(.system(size: 24, weight: .heavy, design: .rounded))
                 .foregroundColor(sung ? library.accent.primary : Color.white.opacity(0.65))
             combined = combined + piece
         }
         return combined
     }
 
-    // MARK: - Floating Liquid-Glass Control Dock
+    // MARK: - Interactive Timeline Bar + Liquid-Glass Dock
+
+    private var timelineBar: some View {
+        let sliderMax = max(1.0, player.duration)
+        return VStack(spacing: 4) {
+            Slider(
+                value: Binding(
+                    get: {
+                        let raw = isScrubbing ? scrubTime : player.currentTime
+                        return min(max(0, raw), sliderMax)
+                    },
+                    set: { newVal in
+                        isScrubbing = true
+                        scrubTime = newVal
+                    }
+                ),
+                in: 0...sliderMax,
+                onEditingChanged: { editing in
+                    if !editing {
+                        player.seek(to: scrubTime)
+                        isScrubbing = false
+                    }
+                }
+            )
+            .tint(library.accent.primary)
+            .disabled(player.duration <= 0)
+
+            HStack {
+                Text(formatSec(isScrubbing ? scrubTime : player.currentTime))
+                Spacer()
+                Text(formatSec(player.duration))
+            }
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundColor(CrossfadeTheme.textMuted)
+        }
+    }
 
     private var floatingGlassDock: some View {
         HStack(spacing: 22) {
@@ -318,11 +366,17 @@ struct ImmersiveLyricsView: View {
             } label: {
                 Image(systemName: "opticaldisc.fill")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.75))
+                    .foregroundColor(.white.opacity(0.8))
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
         .glassSurface(cornerRadius: 24, highlightOpacity: 0.20)
+    }
+
+    private func formatSec(_ sec: Double) -> String {
+        guard sec.isFinite && sec > 0 else { return "0:00" }
+        let total = Int(sec)
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
