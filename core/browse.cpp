@@ -2223,6 +2223,8 @@ bool has_any_sync(const std::vector<LyricLine> &lines)
     });
 }
 
+std::string xml_unescape(const std::string &text);
+
 std::vector<LyricLine> parse_plain_or_lrc_lines(const std::string &text)
 {
     std::vector<LyricLine> lines = parse_rich_lrc(text);
@@ -2238,7 +2240,7 @@ std::vector<LyricLine> parse_plain_or_lrc_lines(const std::string &text)
         std::size_t e = text.find('\n', p);
         if (e == std::string::npos)
             e = text.size();
-        std::string line_text = trim(text.substr(p, e - p));
+        std::string line_text = trim(xml_unescape(text.substr(p, e - p)));
         if (!line_text.empty())
         {
             LyricLine l;
@@ -2305,7 +2307,7 @@ bool parse_ytm_lyrics_lines(const std::string &body,
         for (std::size_t i = 0; i < timed->size(); ++i)
         {
             const jsonv::Value &item = timed->at(i);
-            const std::string text = trim(item.str("lyricLine"));
+            const std::string text = trim(xml_unescape(item.str("lyricLine")));
             if (text.empty())
                 continue;
             const jsonv::Value &cue = item["cueRange"];
@@ -2332,7 +2334,7 @@ bool parse_ytm_lyrics_lines(const std::string &body,
 
     if (desc_shelf)
     {
-        const std::string desc = trim(runs_text((*desc_shelf)["description"]["runs"]));
+        const std::string desc = trim(xml_unescape(runs_text((*desc_shelf)["description"]["runs"])));
         if (!desc.empty())
         {
             out_lines = parse_plain_or_lrc_lines(desc);
@@ -2718,7 +2720,7 @@ bool lyrics_ovh_match(const std::string &title, const std::string &artist, Lyric
 // timings, plus a translation/romanization endpoint. This is the same source
 // ytm-rs uses for its word-by-word view.
 
-std::string xml_unescape(const std::string &text)
+std::string xml_unescape_once(const std::string &text)
 {
     std::string out;
     out.reserve(text.size());
@@ -2736,22 +2738,63 @@ std::string xml_unescape(const std::string &text)
             continue;
         }
         const std::string ent = text.substr(i + 1, semi - i - 1);
-        if (ent == "amp")
+        const std::string low = ascii_lower(ent);
+        if (low == "amp")
             out += '&';
-        else if (ent == "lt")
+        else if (low == "lt")
             out += '<';
-        else if (ent == "gt")
+        else if (low == "gt")
             out += '>';
-        else if (ent == "quot")
+        else if (low == "quot")
             out += '"';
-        else if (ent == "apos")
+        else if (low == "apos")
             out += '\'';
-        else if (!ent.empty() && ent[0] == '#')
+        else if (low == "nbsp")
+            out += ' ';
+        else if (low == "lsquo")
+            out += "\xE2\x80\x98";
+        else if (low == "rsquo")
+            out += "\xE2\x80\x99";
+        else if (low == "ldquo")
+            out += "\xE2\x80\x9C";
+        else if (low == "rdquo")
+            out += "\xE2\x80\x9D";
+        else if (low == "ndash")
+            out += "\xE2\x80\x93";
+        else if (low == "mdash")
+            out += "\xE2\x80\x94";
+        else if (low == "hellip")
+            out += "\xE2\x80\xA6";
+        else if (low == "copy")
+            out += "\xC2\xA9";
+        else if (low == "reg")
+            out += "\xC2\xAE";
+        else if (low == "trade")
+            out += "\xE2\x84\xA2";
+        else if (ent.size() >= 2 && ent[0] == '#')
         {
-            const bool hex = ent.size() > 1 && (ent[1] == 'x' || ent[1] == 'X');
-            const unsigned long cp = std::strtoul(ent.c_str() + (hex ? 2 : 1), nullptr, hex ? 16 : 10);
-            if (cp < 0x80)
+            const bool hex = (ent[1] == 'x' || ent[1] == 'X');
+            const std::size_t start_idx = hex ? 2 : 1;
+            const std::size_t digit_len = ent.size() - start_idx;
+            bool valid_digits = digit_len > 0 && digit_len <= (hex ? 7u : 8u);
+            for (std::size_t k = start_idx; k < ent.size() && valid_digits; ++k)
+            {
+                const unsigned char ch = (unsigned char)ent[k];
+                if (hex ? !std::isxdigit(ch) : !std::isdigit(ch))
+                    valid_digits = false;
+            }
+            unsigned long cp = 0;
+            if (valid_digits)
+                cp = std::strtoul(ent.c_str() + start_idx, nullptr, hex ? 16 : 10);
+            if (!valid_digits || cp == 0 || cp > 0x10FFFF ||
+                (cp >= 0xD800 && cp <= 0xDFFF))
+            {
+                out += text.substr(i, semi - i + 1);
+            }
+            else if (cp < 0x80)
+            {
                 out += (char)cp;
+            }
             else if (cp < 0x800)
             {
                 out += (char)(0xC0 | (cp >> 6));
@@ -2775,6 +2818,14 @@ std::string xml_unescape(const std::string &text)
             out += text.substr(i, semi - i + 1);
         i = semi + 1;
     }
+    return out;
+}
+
+std::string xml_unescape(const std::string &text)
+{
+    std::string out = xml_unescape_once(text);
+    if (out != text && out.find('&') != std::string::npos)
+        out = xml_unescape_once(out);
     return out;
 }
 
@@ -3576,8 +3627,8 @@ bool unison_translate(std::vector<LyricLine> &lines,
         for (std::size_t u = 0; u < chunk.size() && u < rows.size(); ++u)
         {
             const jsonv::Value &row = rows.at(u);
-            const std::string translation = row.str("translation");
-            const std::string roman = row.str("romanization");
+            const std::string translation = trim(xml_unescape(row.str("translation")));
+            const std::string roman = trim(xml_unescape(row.str("romanization")));
             for (const TargetRef &ref : indices[offset + u])
             {
                 if (ref.is_bg)
@@ -3679,7 +3730,7 @@ std::string finalize_lyrics_lines(std::vector<LyricLine> &lines,
             translation_state = applied ? "done" : "not_needed";
     }
     return serialize_lyrics_json(lines, source, language, translation_state,
-                                 skip_translate ? std::string() : target, 4);
+                                 skip_translate ? std::string() : target, 5);
 }
 
 bool parse_unison_reply(const std::string &body, LyricMatch &out)
@@ -3958,7 +4009,7 @@ std::vector<LyricLine> parse_rich_lrc(const std::string &lrc)
         const std::size_t first_lt = text.find('<');
         if (first_lt != std::string::npos && first_lt > 0)
         {
-            const std::string prefix = text.substr(0, first_lt);
+            const std::string prefix = xml_unescape(text.substr(0, first_lt));
             if (!util::trim(prefix).empty())
                 line.words.push_back({start, 0, prefix});
         }
@@ -3983,9 +4034,8 @@ std::vector<LyricLine> parse_rich_lrc(const std::string &lrc)
                 valid_tag = true;
             }
             const std::size_t next = text.find('<', wc + 1);
-            const std::string word = text.substr(wc + 1, next == std::string::npos
-                                                             ? std::string::npos
-                                                             : next - wc - 1);
+            const std::string word = xml_unescape(text.substr(
+                wc + 1, next == std::string::npos ? std::string::npos : next - wc - 1));
             if (valid_tag)
             {
                 if (!util::trim(word).empty())
@@ -4023,7 +4073,7 @@ std::vector<LyricLine> parse_rich_lrc(const std::string &lrc)
         }
         if (line.words.empty())
         {
-            line.text = util::trim(text);
+            line.text = util::trim(xml_unescape(text));
         }
         else
         {
@@ -4389,7 +4439,7 @@ std::vector<LyricLine> parse_lrclib_yaml(const std::string &yaml,
                 if (split_kv(after, k, v))
                 {
                     if (k == "text")
-                        out.back().text = util::trim(unquote_yaml(v));
+                        out.back().text = util::trim(xml_unescape(unquote_yaml(v)));
                     else if (k == "start_ms")
                         out.back().start_ms = std::atoi(unquote_yaml(v).c_str());
                     else if (k == "end_ms")
@@ -4403,7 +4453,7 @@ std::vector<LyricLine> parse_lrclib_yaml(const std::string &yaml,
                 if (split_kv(after, k, v))
                 {
                     if (k == "text")
-                        out.back().words.back().text = unquote_yaml(v);
+                        out.back().words.back().text = xml_unescape(unquote_yaml(v));
                     else if (k == "start_ms")
                         out.back().words.back().start_ms = std::atoi(unquote_yaml(v).c_str());
                     else if (k == "end_ms")
@@ -4426,7 +4476,7 @@ std::vector<LyricLine> parse_lrclib_yaml(const std::string &yaml,
         else if (in_words && !out.back().words.empty() && indent > words_key_indent)
         {
             if (k == "text")
-                out.back().words.back().text = unquote_yaml(v);
+                out.back().words.back().text = xml_unescape(unquote_yaml(v));
             else if (k == "start_ms")
                 out.back().words.back().start_ms = std::atoi(unquote_yaml(v).c_str());
             else if (k == "end_ms")
@@ -4436,7 +4486,7 @@ std::vector<LyricLine> parse_lrclib_yaml(const std::string &yaml,
         {
             in_words = false;
             if (k == "text")
-                out.back().text = util::trim(unquote_yaml(v));
+                out.back().text = util::trim(xml_unescape(unquote_yaml(v)));
             else if (k == "start_ms")
                 out.back().start_ms = std::atoi(unquote_yaml(v).c_str());
             else if (k == "end_ms")
@@ -4494,7 +4544,7 @@ std::string parse_ytm_lyrics_json(const std::string &ytm_response_json)
     bool synced = false;
     if (!parse_ytm_lyrics_lines(ytm_response_json, lines, source, synced))
         return {};
-    return serialize_lyrics_json(lines, source, "", "not_needed", "", 4);
+    return serialize_lyrics_json(lines, source, "", "not_needed", "", 5);
 }
 
 bool lyrics(const std::string &video_id, const std::string &target_lang,

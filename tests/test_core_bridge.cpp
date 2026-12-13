@@ -306,7 +306,7 @@ void test_ttml_nested_spans_and_bg_vocals()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(json, root, err));
-    CHECK(root["version"].as_int() == 4);
+    CHECK(root["version"].as_int() == 5);
     CHECK(root.boolean("synced"));
     CHECK(root["lines"].size() == 4);
     CHECK(root["lines"].at(0).boolean("is_background"));
@@ -389,11 +389,24 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         cf_free_string(corrupt_res);
     }
 
-    // Seed a clean v4 Unison entry with bg_text/bg_words; cf_lyrics must serve it from cache.
-    const std::string clean_v4 =
-        R"({"version":4,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
-    CHECK(core_cache::put("lyrics", "v4Clean1234:en", clean_v4));
-    char *clean_res = cf_lyrics("v4Clean1234", "en");
+    // Seed a corrupted cached entry containing HTML entities; cf_lyrics must NOT serve it.
+    CHECK(core_cache::put(
+        "lyrics", "badEnt12345:en",
+        R"({"version":4,"synced":true,"source":"SimpMusic","lines":[{"t":36,"text":"you&#x27;d be well"}]})"));
+    char *ent_res = cf_lyrics("badEnt12345", "en");
+    CHECK(ent_res != nullptr);
+    if (ent_res)
+    {
+        const std::string payload(ent_res);
+        CHECK(payload.find("&#x27;") == std::string::npos);
+        cf_free_string(ent_res);
+    }
+
+    // Seed a clean v5 Unison entry with bg_text/bg_words; cf_lyrics must serve it from cache.
+    const std::string clean_v5 =
+        R"({"version":5,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
+    CHECK(core_cache::put("lyrics", "v5Clean1234:en", clean_v5));
+    char *clean_res = cf_lyrics("v5Clean1234", "en");
     CHECK(clean_res != nullptr);
     if (clean_res)
     {
@@ -401,7 +414,7 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         std::string err;
         CHECK(jsonv::Value::parse(clean_res, env, err));
         CHECK(env.boolean("ok"));
-        CHECK(env["data"]["version"].as_int() == 4);
+        CHECK(env["data"]["version"].as_int() == 5);
         CHECK(env["data"]["lines"].at(0).str("bg_text") == "echo");
         CHECK(env["data"]["lines"].at(0)["bg_words"].size() == 1);
         cf_free_string(clean_res);
@@ -445,7 +458,7 @@ void test_ytm_string_cue_and_description_fallback()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(parsed, root, err));
-    CHECK(root["version"].as_int() == 4);
+    CHECK(root["version"].as_int() == 5);
     CHECK(root.boolean("synced"));
     CHECK(root.str("source") == "LyricFind");
     CHECK(root["lines"].size() == 2);
@@ -562,6 +575,90 @@ void test_simpmusic_rich_lrc_spacing()
         }
     }
 }
+void test_html_entity_decoding_across_all_lyrics_paths()
+{
+    // 1. SimpMusic richSyncLyrics & plain LRC lines with numeric hex, decimal, named & invalid entities.
+    const std::string rich =
+        "[00:36.04] <00:36.04>you&#x27;d <00:36.38>be <00:36.64>well\n"
+        "[00:37.12] <00:37.12>I&#39;m <00:37.72>the <00:38.84>man&nbsp;now\n"
+        "[00:40.00]Plain &amp; &quot;quoted&quot; &ndash; &mdash; &hellip; &lsquo;ok&rsquo; &#foo;\n";
+    const std::vector<native::LyricLine> rich_lines = native::parse_rich_lrc(rich);
+    CHECK(rich_lines.size() == 3);
+    if (rich_lines.size() == 3)
+    {
+        CHECK(rich_lines[0].text == "you'd be well");
+        CHECK(rich_lines[0].words.size() == 3);
+        if (rich_lines[0].words.size() == 3)
+            CHECK(rich_lines[0].words[0].text == "you'd ");
+
+        CHECK(rich_lines[1].text == "I'm the man now");
+        CHECK(rich_lines[1].words.size() == 3);
+        if (rich_lines[1].words.size() == 3)
+        {
+            CHECK(rich_lines[1].words[0].text == "I'm ");
+            CHECK(rich_lines[1].words[2].text == "man now");
+        }
+
+        CHECK(rich_lines[2].text ==
+              "Plain & \"quoted\" \xE2\x80\x93 \xE2\x80\x94 \xE2\x80\xA6 "
+              "\xE2\x80\x98ok\xE2\x80\x99 &#foo;");
+        CHECK(rich_lines[2].text.find('\0') == std::string::npos);
+    }
+
+    // 2. YTM timed + description shelf entities.
+    const std::string ytm_json = R"({
+        "contents": {"sectionListRenderer": {"contents": [{
+            "musicTimedLyricsRenderer": {
+                "timedLyricsData": [
+                    {"lyricLine": "you&#x27;d be &quot;fine&quot;", "cueRange": {"startTimeMilliseconds": "1000", "endTimeMilliseconds": "2000"}}
+                ],
+                "sourceMessage": "Source: LyricFind"
+            }
+        }]}}
+    })";
+    const std::string ytm_out = native::parse_ytm_lyrics_json(ytm_json);
+    jsonv::Value ytm_root;
+    std::string err;
+    CHECK(jsonv::Value::parse(ytm_out, ytm_root, err));
+    CHECK(ytm_root["lines"].at(0).str("text") == "you'd be \"fine\"");
+
+    // 3. LRCLIB YAML entities.
+    const std::string yaml =
+        "version: '1.0'\n"
+        "metadata:\n"
+        "  instrumental: false\n"
+        "  language: en\n"
+        "lines:\n"
+        "- text: 'you&#x27;d know'\n"
+        "  start_ms: 1000\n"
+        "  end_ms: 2000\n"
+        "  words:\n"
+        "  - text: 'you&#x27;d '\n"
+        "    start_ms: 1000\n"
+        "  - text: 'know'\n"
+        "    start_ms: 1500\n";
+    std::string lang;
+    bool inst = false;
+    const std::vector<native::LyricLine> yaml_lines =
+        native::parse_lrclib_yaml(yaml, lang, inst);
+    CHECK(yaml_lines.size() == 1);
+    if (yaml_lines.size() == 1)
+    {
+        CHECK(yaml_lines[0].text == "you'd know");
+        CHECK(yaml_lines[0].words.size() == 2);
+        if (yaml_lines[0].words.size() == 2)
+            CHECK(yaml_lines[0].words[0].text == "you'd ");
+    }
+
+    // 4. TTML double-encoded HTML entity + escaped angle brackets + curly quotes.
+    const std::string ttml =
+        "<p begin=\"1s\" end=\"3s\"><span begin=\"1s\" end=\"2s\">you&amp;#x27;d</span> "
+        "<span begin=\"2s\" end=\"3s\">&ldquo;run&rdquo; &lt;fast&gt;</span></p>";
+    const std::vector<native::LyricLine> ttml_lines = native::parse_ttml(ttml);
+    CHECK(ttml_lines.size() == 1);
+    if (ttml_lines.size() == 1)
+        CHECK(ttml_lines[0].text == "you'd \xE2\x80\x9Crun\xE2\x80\x9D <fast>");
+}
 } // namespace
 
 int main()
@@ -577,6 +674,7 @@ int main()
     test_ytm_string_cue_and_description_fallback();
     test_lrclib_yaml_word_sync();
     test_simpmusic_rich_lrc_spacing();
+    test_html_entity_decoding_across_all_lyrics_paths();
 
     if (g_failures == 0)
     {

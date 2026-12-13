@@ -319,19 +319,27 @@ char *cf_lyrics(const char *video_id, const char *target_lang)
     const std::string lang = safe_str(target_lang).empty() ? "en" : safe_str(target_lang);
     const std::string cache_key = vid + ":" + lang;
 
-    auto has_leaked_span = [](const std::string &payload) {
-        return payload.find("<span") != std::string::npos ||
-               payload.find("<\\/span") != std::string::npos ||
-               payload.find("\\u003cspan") != std::string::npos ||
-               payload.find("\\u003Cspan") != std::string::npos;
+    auto has_corrupt_markup_or_entities = [](const std::string &payload) {
+        if (payload.find("<span") != std::string::npos ||
+            payload.find("<\\/span") != std::string::npos ||
+            payload.find("\\u003cspan") != std::string::npos ||
+            payload.find("\\u003Cspan") != std::string::npos)
+            return true;
+        static const char *kEntities[] = {
+            "&#", "&apos;", "&quot;", "&amp;", "&lt;", "&gt;", "&nbsp;",
+            "&rsquo;", "&lsquo;", "&rdquo;", "&ldquo;", "&mdash;", "&ndash;", "&hellip;"};
+        for (const char *ent : kEntities)
+            if (payload.find(ent) != std::string::npos)
+                return true;
+        return false;
     };
     auto is_stale_cache = [&](const std::string &payload) {
-        if (has_leaked_span(payload))
+        if (has_corrupt_markup_or_entities(payload))
             return true;
-        // Re-fetch pre-v4 cached lyrics so new providers (lrc.red, SimpMusic,
-        // fixed YTM timed, LRCLIB word-sync) and query normalization apply.
+        // Re-fetch pre-v5 cached lyrics so HTML/XML entity decoding & providers apply.
         if (payload.find("\"version\":2") != std::string::npos ||
-            payload.find("\"version\":3") != std::string::npos)
+            payload.find("\"version\":3") != std::string::npos ||
+            payload.find("\"version\":4") != std::string::npos)
             return true;
         return false;
     };
@@ -345,7 +353,7 @@ char *cf_lyrics(const char *video_id, const char *target_lang)
     if (!native::lyrics(vid, lang, json, err))
     {
         if (core_cache::get("lyrics", cache_key, 0, cached) &&
-            !has_leaked_span(cached))
+            !has_corrupt_markup_or_entities(cached))
             return ok_envelope(cached);
         return err_envelope(err);
     }

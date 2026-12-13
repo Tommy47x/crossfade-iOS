@@ -71,7 +71,7 @@ std::string serialize_lyrics_json(const std::vector<LyricLine> &lines,
                                   const std::string &language,
                                   const std::string &translation_state,
                                   const std::string &translation_lang,
-                                  int version = 4);
+                                  int version = 5);
 // Song "About" data: description, view count, publish date and category from
 // the same player/microformat response as the meta lookup.
 bool song_about(const std::string &video_id, std::string &json, std::string &error);

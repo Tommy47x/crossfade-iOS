@@ -77,6 +77,9 @@ final class AudioPlayerManager: ObservableObject {
         if isSeeking {
             return progress.currentTime
         }
+        guard players[activeSlot].currentItem === activePlayerItem else {
+            return progress.currentTime
+        }
         let raw = players[activeSlot].currentTime().seconds
         guard raw.isFinite && raw >= 0 else {
             return progress.currentTime
@@ -88,6 +91,7 @@ final class AudioPlayerManager: ObservableObject {
     // Dual AVPlayer slots for gapless crossfade & zero-latency preloading
     private let players: [AVPlayer] = [AVPlayer(), AVPlayer()]
     private var activeSlot: Int = 0
+    private var activePlayerItem: AVPlayerItem?
     private var timeObservers: [Any?] = [nil, nil]
     private var endObserver: NSObjectProtocol?
     private var failedEndObserver: NSObjectProtocol?
@@ -159,13 +163,27 @@ final class AudioPlayerManager: ObservableObject {
                     guard let self, slot == self.activeSlot else { return }
                     switch player.timeControlStatus {
                     case .waitingToPlayAtSpecifiedRate:
-                        if self.isPlaying {
+                        if self.isPlaying && !self.isBuffering {
                             self.isBuffering = true
+                            self.updateNowPlayingInfo()
                         }
                     case .playing:
+                        let wasBuffering = self.isBuffering
                         self.isBuffering = false
+                        if !self.isSeeking, player.currentItem === self.activePlayerItem {
+                            let secs = player.currentTime().seconds
+                            if secs.isFinite && secs >= 0 {
+                                let dur = self.progress.duration
+                                self.progress.currentTime = dur > 0 ? min(secs, dur) : secs
+                            }
+                        }
+                        if wasBuffering || self.isPlaying {
+                            self.updateNowPlayingInfo()
+                        }
                     case .paused:
-                        break
+                        if !self.isPlaying {
+                            self.updateNowPlayingInfo()
+                        }
                     @unknown default:
                         break
                     }
@@ -495,7 +513,7 @@ final class AudioPlayerManager: ObservableObject {
 
         progress.currentTime = 0
         isSeeking = false
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        activePlayerItem = nil
         if track.durationSec > 0 {
             authoritativeDuration = Double(track.durationSec)
             library?.rememberDuration(Double(track.durationSec), for: track.id)
@@ -542,6 +560,7 @@ final class AudioPlayerManager: ObservableObject {
                 self.isBuffering = false
                 self.isPlaying = false
                 self.playbackError = error.localizedDescription
+                self.updateNowPlayingInfo()
             }
         }
     }
@@ -619,6 +638,7 @@ final class AudioPlayerManager: ObservableObject {
         let outgoingSlot = activeSlot
         let incomingSlot = preloadedInSlot ?? (useCrossfade ? (1 - activeSlot) : activeSlot)
         activeSlot = incomingSlot
+        activePlayerItem = item
 
         if let obs = endObserver {
             NotificationCenter.default.removeObserver(obs)
@@ -732,6 +752,7 @@ final class AudioPlayerManager: ObservableObject {
         isBuffering = false
         isPlaying = false
         playbackError = error?.localizedDescription ?? "Stream failed to load"
+        updateNowPlayingInfo()
     }
 
     private func beginVolumeCrossfade(outgoing: AVPlayer, incoming: AVPlayer, durationSec: Double) {
@@ -762,6 +783,7 @@ final class AudioPlayerManager: ObservableObject {
                     outgoing.volume = 1.0
                     incoming.volume = 1.0
                     self.isCrossfading = false
+                    self.updateNowPlayingInfo()
                 }
             }
         }
@@ -789,6 +811,11 @@ final class AudioPlayerManager: ObservableObject {
 
         let dur = progress.duration
         progress.currentTime = dur > 0 ? min(secs, dur) : secs
+
+        if isBuffering && players[slot].timeControlStatus == .playing {
+            isBuffering = false
+            updateNowPlayingInfo()
+        }
 
         guard dur > 5 else { return }
         let remaining = dur - progress.currentTime
@@ -877,10 +904,12 @@ final class AudioPlayerManager: ObservableObject {
     private func updateNowPlayingInfo(loadArtwork: Bool = false) {
         guard let track = currentTrack else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
             ArtworkPaletteExtractor.shared.reset()
             return
         }
 
+        let effectivePlaying = isPlaying && !isBuffering
         var info: [String: Any] = [:]
         info[MPMediaItemPropertyTitle] = track.title
         info[MPMediaItemPropertyArtist] = track.artist
@@ -889,14 +918,15 @@ final class AudioPlayerManager: ObservableObject {
         }
         let dur = progress.duration > 0 ? progress.duration : Double(track.durationSec)
         info[MPMediaItemPropertyPlaybackDuration] = dur
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress.currentTime
-        info[MPNowPlayingInfoPropertyPlaybackRate] = (isPlaying && !isBuffering) ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = precisePlaybackTime
+        info[MPNowPlayingInfoPropertyPlaybackRate] = effectivePlaying ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyIsLiveStream] = false
 
         if let cachedArt = artworkCache[track.id] {
             info[MPMediaItemPropertyArtwork] = cachedArt
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = effectivePlaying ? .playing : .paused
 
         if loadArtwork, let artURL = track.highResArtworkURL {
             if let memImg = ArtworkCache.shared.image(for: artURL) {
