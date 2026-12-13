@@ -35,6 +35,8 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
   - **Dynamic Artwork Colors** extracted live from the current cover art, plus selectable **Dark Obsidian** and **Pure Black (OLED)** themes.
   - **Swipeable MiniPlayer**: Swipe left/right for Next/Previous track with haptic feedback, or swipe up to expand.
   - **Quick Picks & Jump Back In** on Home, live search suggestions, and **Sleep Timer** (`15 / 30 / 45 / 60 min` or `End of Track`).
+- **Real-Time Word-Synced Lyrics & Background Echo Vocals**: On-demand 30 fps word-by-word highlight with smaller secondary/echo vocals (`x-bg`), live translations, tap-to-seek, and zero impact on playback startup speed — backed by a multi-provider cascade (Unison, `lrc.red`, SimpMusic, LRCLIB, YouTube Music timed lyrics) with automatic HTML entity decoding.
+- **Smart Search Radio Queue**: Tapping any song in Search plays it immediately and fills Up Next with YouTube Music Radio recommendations instead of queuing duplicate search hits.
 - **Offline `.m4a` Downloads & LRU Stream Cache**: Save tracks permanently for offline listening or auto-cache streamed songs with a configurable storage limit (`512 MB / 1 GB / 2 GB`), backed by a persistent SQLite3 metadata cache (`core_cache.db`).
 - **Background Audio & System Controls**: Full Lock Screen, Dynamic Island, Control Center, and AirPods controls via `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`.
 - **Optional YouTube Music Sign-In**: Works anonymously out of the box, or sign in via built-in `WKWebView` to load your personal Liked Songs, playlists, and Home recommendations.
@@ -45,9 +47,13 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
 
 <div align="center">
 
-| Home Feed | Now Playing | Core Diagnostics |
+| Home Feed | Now Playing | Real-Time Synced Lyrics |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/home.jpg" alt="Home Feed" width="250"/> | <img src="docs/screenshots/now-playing.jpg" alt="Now Playing" width="250"/> | <img src="docs/screenshots/core-diagnostics.jpg" alt="Core Diagnostics" width="250"/> |
+| <img src="docs/screenshots/home.jpg" alt="Home Feed" width="240"/> | <img src="docs/screenshots/now-playing.jpg" alt="Now Playing" width="240"/> | <img src="docs/screenshots/lyrics.jpg" alt="Real-Time Synced Lyrics" width="240"/> |
+
+| Library & MiniPlayer | Settings | Core Diagnostics |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/library.jpg" alt="Library and MiniPlayer" width="240"/> | <img src="docs/screenshots/settings.jpg" alt="Settings" width="240"/> | <img src="docs/screenshots/core-diagnostics.jpg" alt="Core Diagnostics" width="240"/> |
 
 </div>
 
