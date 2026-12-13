@@ -23,8 +23,8 @@ targets:
       path: ios/CrossfadeApp/Generated-Info.plist
       properties:
         CFBundleDisplayName: Crossfade
-        CFBundleShortVersionString: "0.7.5"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "2.0"
+        CFBundleVersion: "2"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIBackgroundModes:
@@ -49,8 +49,8 @@ targets:
       base:
         PRODUCT_NAME: Crossfade
         PRODUCT_BUNDLE_IDENTIFIER: com.crossfade.ios
-        MARKETING_VERSION: "0.7.5"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "2.0"
+        CURRENT_PROJECT_VERSION: "2"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: "$(PROJECT_DIR)/ios/CrossfadeApp/Crossfade-Bridging-Header.h"

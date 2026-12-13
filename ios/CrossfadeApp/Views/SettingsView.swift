@@ -139,7 +139,7 @@ struct SettingsView: View {
                         HStack {
                             Text("Version")
                             Spacer()
-                            Text("0.7.5-iOS")
+                            Text("2.0-beta (iOS)")
                                 .foregroundColor(CrossfadeTheme.textSecondary)
                         }
                     }

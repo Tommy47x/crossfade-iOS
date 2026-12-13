@@ -79,4 +79,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Crossfade-iOS.ipa
+          prerelease: ${{ contains(github.ref, 'beta') || contains(github.ref, 'alpha') || contains(github.ref, 'rc') }}
           generate_release_notes: true
