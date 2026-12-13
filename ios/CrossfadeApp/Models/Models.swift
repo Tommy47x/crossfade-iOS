@@ -429,16 +429,124 @@ struct LyricLine: Identifiable, Codable, Equatable {
     let end: Double?
     let text: String
     let translation: String?
+    let bgTranslation: String?
     let roman: String?
     let words: [LyricWord]?
+    let bgText: String?
+    let bgWords: [LyricWord]?
+    let isBackground: Bool
 
     var id: Int { index }
 
+    enum CodingKeys: String, CodingKey {
+        case index, t, end, text, translation, roman, words
+        case bgTranslation = "bg_translation"
+        case bgText = "bg_text"
+        case bgWords = "bg_words"
+        case isBackground = "is_background"
+    }
+
     var startTimeSec: Double {
-        if let firstWord = words?.first, firstWord.s > 0 {
-            return Double(firstWord.s) / 1000.0
+        var earliestMs: Int?
+        if let firstMain = words?.first, firstMain.s > 0 {
+            earliestMs = firstMain.s
+        }
+        if let firstBg = bgWords?.first, firstBg.s > 0 {
+            earliestMs = min(earliestMs ?? firstBg.s, firstBg.s)
+        }
+        if let ms = earliestMs {
+            let sec = Double(ms) / 1000.0
+            return t > 0 ? min(t, sec) : sec
         }
         return t
+    }
+
+    var endTimeSec: Double {
+        if let end, end > startTimeSec {
+            return end
+        }
+        var latestMs = 0
+        if let lastMain = words?.last {
+            latestMs = max(latestMs, lastMain.e)
+        }
+        if let lastBg = bgWords?.last {
+            latestMs = max(latestMs, lastBg.e)
+        }
+        if latestMs > 0 {
+            let sec = Double(latestMs) / 1000.0
+            if sec > startTimeSec {
+                return sec
+            }
+        }
+        return startTimeSec + 4.0
+    }
+
+    var bgBeforeMain: Bool {
+        guard let bgStart = bgWords?.first?.s, let mainStart = words?.first?.s else {
+            return false
+        }
+        return bgStart < mainStart
+    }
+
+    var displayMainText: String {
+        guard !isBackground else { return "" }
+        if !text.isEmpty { return text }
+        return (words ?? []).map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var displayMainWords: [LyricWord]? {
+        isBackground ? nil : words
+    }
+
+    var hasWordTiming: Bool {
+        !(words ?? []).isEmpty || !(bgWords ?? []).isEmpty
+    }
+
+    var displayBgText: String {
+        let fallbackWords = (bgWords?.isEmpty == false ? bgWords : (isBackground ? words : nil)) ?? []
+        let raw = (bgText?.isEmpty == false ? bgText : (isBackground ? text : nil))
+            ?? fallbackWords.map(\.text).joined()
+        return Self.stripOuterParens(raw)
+    }
+
+    var displayBgWords: [LyricWord]? {
+        let raw = (bgWords?.isEmpty == false ? bgWords : (isBackground ? words : nil))
+        guard let raw, !raw.isEmpty else { return nil }
+        return Self.stripOuterParens(from: raw)
+    }
+
+    var hasBackground: Bool {
+        !displayBgText.isEmpty || !(displayBgWords ?? []).isEmpty
+    }
+
+    static func stripOuterParens(_ value: String) -> String {
+        var trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasPrefix("(") && trimmed.hasSuffix(")") && trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+
+    static func stripOuterParens(from words: [LyricWord]) -> [LyricWord] {
+        guard !words.isEmpty else { return [] }
+        var result = words
+        if let first = result.first {
+            let trimmedFirst = first.text.trimmingCharacters(in: .whitespaces)
+            if trimmedFirst.hasPrefix("(") {
+                let updated = first.text.replacingOccurrences(of: "(", with: "", options: [], range: first.text.range(of: "("))
+                result[0] = LyricWord(s: first.s, e: first.e, text: updated)
+            }
+        }
+        if let lastIdx = result.indices.last {
+            let last = result[lastIdx]
+            let trimmedLast = last.text.trimmingCharacters(in: .whitespaces)
+            if trimmedLast.hasSuffix(")"), let range = last.text.range(of: ")", options: .backwards) {
+                let updated = last.text.replacingOccurrences(of: ")", with: "", range: range)
+                result[lastIdx] = LyricWord(s: last.s, e: last.e, text: updated)
+            }
+        }
+        return result.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 }
 
@@ -447,11 +555,24 @@ struct RawLyricLineDTO: Codable {
     let end: Double?
     let text: String?
     let translation: String?
+    let bgTranslation: String?
     let roman: String?
     let words: [LyricWord]?
+    let bgText: String?
+    let bgWords: [LyricWord]?
+    let isBackground: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case t, end, text, translation, roman, words
+        case bgTranslation = "bg_translation"
+        case bgText = "bg_text"
+        case bgWords = "bg_words"
+        case isBackground = "is_background"
+    }
 }
 
 struct LyricsPayload: Codable, Equatable {
+    let version: Int?
     let none: Bool
     let synced: Bool
     let source: String
@@ -461,13 +582,14 @@ struct LyricsPayload: Codable, Equatable {
     let lines: [LyricLine]
 
     enum CodingKeys: String, CodingKey {
-        case none, synced, source, language, lines
+        case version, none, synced, source, language, lines
         case translationState = "translation_state"
         case translationLang = "translation_lang"
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.version = try? c.decode(Int.self, forKey: .version)
         self.none = (try? c.decode(Bool.self, forKey: .none)) ?? false
         self.synced = (try? c.decode(Bool.self, forKey: .synced)) ?? false
         self.source = (try? c.decode(String.self, forKey: .source)) ?? ""
@@ -477,15 +599,22 @@ struct LyricsPayload: Codable, Equatable {
         let rawLines = (try? c.decode([RawLyricLineDTO].self, forKey: .lines)) ?? []
         self.lines = rawLines.enumerated().compactMap { idx, dto in
             let txt = (dto.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !txt.isEmpty else { return nil }
+            let bgTxt = (dto.bgText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasWords = !(dto.words ?? []).isEmpty || !(dto.bgWords ?? []).isEmpty
+            guard !txt.isEmpty || !bgTxt.isEmpty || hasWords else { return nil }
+            let isBg = dto.isBackground ?? false
             return LyricLine(
                 index: idx,
                 t: dto.t ?? 0,
                 end: dto.end,
                 text: txt,
                 translation: dto.translation,
+                bgTranslation: dto.bgTranslation,
                 roman: dto.roman,
-                words: dto.words
+                words: dto.words,
+                bgText: bgTxt.isEmpty ? nil : bgTxt,
+                bgWords: dto.bgWords,
+                isBackground: isBg
             )
         }
     }

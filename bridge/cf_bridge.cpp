@@ -319,14 +319,32 @@ char *cf_lyrics(const char *video_id, const char *target_lang)
     const std::string lang = safe_str(target_lang).empty() ? "en" : safe_str(target_lang);
     const std::string cache_key = vid + ":" + lang;
 
+    auto has_leaked_span = [](const std::string &payload) {
+        return payload.find("<span") != std::string::npos ||
+               payload.find("<\\/span") != std::string::npos ||
+               payload.find("\\u003cspan") != std::string::npos ||
+               payload.find("\\u003Cspan") != std::string::npos;
+    };
+    auto is_stale_cache = [&](const std::string &payload) {
+        if (has_leaked_span(payload))
+            return true;
+        // Re-fetch pre-v3 Unison caches so millisecond timing & bg_words apply.
+        if (payload.find("\"source\":\"Unison\"") != std::string::npos &&
+            payload.find("\"version\":3") == std::string::npos)
+            return true;
+        return false;
+    };
+
     std::string cached;
-    if (core_cache::get("lyrics", cache_key, kTtlLyricsSec, cached))
+    if (core_cache::get("lyrics", cache_key, kTtlLyricsSec, cached) &&
+        !is_stale_cache(cached))
         return ok_envelope(cached);
 
     std::string json, err;
     if (!native::lyrics(vid, lang, json, err))
     {
-        if (core_cache::get("lyrics", cache_key, 0, cached))
+        if (core_cache::get("lyrics", cache_key, 0, cached) &&
+            !has_leaked_span(cached))
             return ok_envelope(cached);
         return err_envelope(err);
     }

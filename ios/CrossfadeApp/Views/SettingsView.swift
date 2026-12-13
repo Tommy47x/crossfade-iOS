@@ -76,6 +76,17 @@ struct SettingsView: View {
                         Toggle("Auto-Cache Played Streams (.m4a)", isOn: $library.autoCacheAudio)
                     }
 
+                    Section("Lyrics & Translation") {
+                        Toggle("Translate Foreign Lyrics", isOn: $library.lyricsTranslationEnabled)
+                        if library.lyricsTranslationEnabled {
+                            Picker("Translation Language", selection: $library.lyricsTranslationLang) {
+                                ForEach(supportedLangs, id: \.code) { lang in
+                                    Text(lang.label).tag(lang.code)
+                                }
+                            }
+                        }
+                    }
+
                     Section("Appearance & Theme") {
                         Picker("Theme", selection: $library.backgroundThemeRaw) {
                             ForEach(BackgroundTheme.allCases) { theme in

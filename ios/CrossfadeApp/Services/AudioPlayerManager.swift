@@ -71,6 +71,20 @@ final class AudioPlayerManager: ObservableObject {
         return queue[currentIndex]
     }
 
+    /// Synchronous current playback position in seconds for on-demand 30fps lyrics rendering
+    /// without adding extra @Published properties or timers during normal playback.
+    var precisePlaybackTime: Double {
+        if isSeeking {
+            return progress.currentTime
+        }
+        let raw = players[activeSlot].currentTime().seconds
+        guard raw.isFinite && raw >= 0 else {
+            return progress.currentTime
+        }
+        let dur = progress.duration
+        return dur > 0 ? min(raw, dur) : raw
+    }
+
     // Dual AVPlayer slots for gapless crossfade & zero-latency preloading
     private let players: [AVPlayer] = [AVPlayer(), AVPlayer()]
     private var activeSlot: Int = 0

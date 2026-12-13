@@ -192,6 +192,224 @@ void test_bridge_lifecycle_auth_and_sqlite_cache()
     cf_shutdown();
     std::filesystem::remove_all(tmp_dir, ec);
 }
+
+void test_ttml_nested_spans_and_bg_vocals()
+{
+    const std::string ttml = R"(
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+  <head><metadata><p>ignored header paragraph</p></metadata></head>
+  <body>
+    <div>
+      <p begin="1000ms" end="4.5s" ttm:role="x-bg">
+        <span begin="1000ms" end="2.5s">(Intro</span>
+        <span begin="2.5s" end="4.5s">ooh)</span>
+      </p>
+      <p begin="00:10.250" end="00:15.750">
+        <!-- inline comment -->
+        <span begin="00:10.250" end="00:10.600"><span>Hel</span><span>lo</span></span>
+        <span begin="00:10.600" end="00:11.500">world &amp; sky</span>
+        <span ttm:role="x-bg" begin="00:12.000" end="00:15.500">
+          (<span begin="00:12.000" end="00:13.500">echo</span>
+          <span begin="00:13.500" end="00:15.500">vocals</span>)
+        </span>
+        <span ttm:role="x-translation">Hola mundo y cielo</span>
+        <span ttm:role="x-roman">Hello roman</span>
+      </p>
+      <p begin="00:16.000" end="00:20.000">
+        <span begin="00:16.000" end="00:17.200">Main</span>
+        <span begin="00:17.200" end="00:18.500">line</span>
+        (<span itunes:role="x-bg"><span><span begin="00:18.600" end="00:20.000">deep</span></span></span>)
+      </p>
+      <p begin="00:21.000" end="00:23.000">
+        <span begin="00:21.000" end="00:23.000">Call</span>
+      </p>
+      <p begin="00:22.200" end="00:24.500" ttm:role="x-bg">
+        <span begin="00:22.200" end="00:24.500">(Response)</span>
+      </p>
+    </div>
+  </body>
+</tt>
+)";
+
+    const std::vector<native::LyricLine> lines = native::parse_ttml(ttml);
+    CHECK(lines.size() == 4);
+    if (lines.size() != 4)
+        return;
+
+    // Line 0: standalone background vocal at start of song.
+    CHECK(lines[0].is_background);
+    CHECK(lines[0].start_ms == 1000);
+    CHECK(lines[0].end_ms == 4500);
+    CHECK(lines[0].text == "Intro ooh");
+    CHECK(lines[0].words.size() == 2);
+    if (lines[0].words.size() == 2)
+    {
+        CHECK(lines[0].words[0].text == "Intro ");
+        CHECK(lines[0].words[0].start_ms == 1000);
+        CHECK(lines[0].words[0].end_ms == 2500);
+        CHECK(lines[0].words[1].text == "ooh");
+        CHECK(lines[0].words[1].start_ms == 2500);
+        CHECK(lines[0].words[1].end_ms == 4500);
+    }
+
+    // Line 1: nested spans + x-bg + x-translation + x-roman, zero leaked <span tags.
+    CHECK(!lines[1].is_background);
+    CHECK(lines[1].start_ms == 10250);
+    CHECK(lines[1].end_ms == 15750);
+    CHECK(lines[1].text == "Hello world & sky");
+    CHECK(lines[1].text.find("<span") == std::string::npos);
+    CHECK(lines[1].bg_text == "echo vocals");
+    CHECK(lines[1].bg_text.find("<span") == std::string::npos);
+    CHECK(lines[1].translation == "Hola mundo y cielo");
+    CHECK(lines[1].romanization == "Hello roman");
+    CHECK(lines[1].words.size() == 2);
+    if (lines[1].words.size() == 2)
+    {
+        CHECK(lines[1].words[0].text == "Hello ");
+        CHECK(lines[1].words[1].text == "world & sky");
+    }
+    CHECK(lines[1].bg_words.size() == 2);
+    if (lines[1].bg_words.size() == 2)
+    {
+        CHECK(lines[1].bg_words[0].text == "echo ");
+        CHECK(lines[1].bg_words[0].start_ms == 12000);
+        CHECK(lines[1].bg_words[0].end_ms == 13500);
+        CHECK(lines[1].bg_words[1].text == "vocals");
+        CHECK(lines[1].bg_words[1].start_ms == 13500);
+        CHECK(lines[1].bg_words[1].end_ms == 15500);
+    }
+
+    // Line 2: literal parentheses outside (<span itunes:role="x-bg"><span><span...></span></span>).
+    CHECK(lines[2].text == "Main line");
+    CHECK(lines[2].bg_text == "deep");
+    CHECK(lines[2].bg_words.size() == 1);
+    if (lines[2].bg_words.size() == 1)
+    {
+        CHECK(lines[2].bg_words[0].text == "deep");
+        CHECK(lines[2].bg_words[0].start_ms == 18600);
+        CHECK(lines[2].bg_words[0].end_ms == 20000);
+    }
+
+    // Line 3: overlapping <p ttm:role="x-bg"> merged into preceding parent line.
+    CHECK(!lines[3].is_background);
+    CHECK(lines[3].text == "Call");
+    CHECK(lines[3].bg_text == "Response");
+    CHECK(lines[3].end_ms == 24500);
+    CHECK(lines[3].bg_words.size() == 1);
+    if (lines[3].bg_words.size() == 1)
+        CHECK(lines[3].bg_words[0].text == "Response");
+
+    // Verify JSON serialization preserves sub-second t/end, words, bg_text, bg_words, is_background.
+    const std::string json =
+        native::serialize_lyrics_json(lines, "Unison", "en", "not_needed", "en");
+    CHECK(json.find("<span") == std::string::npos);
+    jsonv::Value root;
+    std::string err;
+    CHECK(jsonv::Value::parse(json, root, err));
+    CHECK(root["version"].as_int() == 3);
+    CHECK(root.boolean("synced"));
+    CHECK(root["lines"].size() == 4);
+    CHECK(root["lines"].at(0).boolean("is_background"));
+    const double t1 = root["lines"].at(1)["t"].as_double();
+    const double e1 = root["lines"].at(1)["end"].as_double();
+    CHECK(t1 > 10.24 && t1 < 10.26);
+    CHECK(e1 > 15.74 && e1 < 15.76);
+    CHECK(root["lines"].at(1).str("bg_text") == "echo vocals");
+    CHECK(root["lines"].at(1)["bg_words"].size() == 2);
+}
+
+void test_rich_lrc_subsecond_and_prefix()
+{
+    const std::string lrc =
+        "[ti:Demo Track]\n"
+        "[ar:Demo Artist]\n"
+        "[00:10.50]<00:10.50>Hel<00:10.85>lo <00:11.25>world<00:12.10>\n"
+        "[00:12.50]Plain <00:13.25>suffix\n"
+        "[00:15.75]Simple synced line\n";
+
+    const std::vector<native::LyricLine> lines = native::parse_rich_lrc(lrc);
+    CHECK(lines.size() == 3);
+    if (lines.size() != 3)
+        return;
+
+    CHECK(lines[0].start_ms == 10500);
+    CHECK(lines[0].end_ms == 12100);
+    CHECK(lines[0].text == "Hello world");
+    CHECK(lines[0].words.size() == 3);
+    if (lines[0].words.size() == 3)
+    {
+        CHECK(lines[0].words[0].start_ms == 10500);
+        CHECK(lines[0].words[0].end_ms == 10850);
+        CHECK(lines[0].words[0].text == "Hel");
+        CHECK(lines[0].words[1].start_ms == 10850);
+        CHECK(lines[0].words[1].end_ms == 11250);
+        CHECK(lines[0].words[1].text == "lo ");
+        CHECK(lines[0].words[2].start_ms == 11250);
+        CHECK(lines[0].words[2].end_ms == 12100);
+        CHECK(lines[0].words[2].text == "world");
+    }
+
+    CHECK(lines[1].start_ms == 12500);
+    CHECK(lines[1].text == "Plain suffix");
+    CHECK(lines[1].words.size() == 2);
+    if (lines[1].words.size() == 2)
+    {
+        CHECK(lines[1].words[0].start_ms == 12500);
+        CHECK(lines[1].words[0].end_ms == 13250);
+        CHECK(lines[1].words[0].text == "Plain ");
+        CHECK(lines[1].words[1].start_ms == 13250);
+        CHECK(lines[1].words[1].end_ms == 15750);
+        CHECK(lines[1].words[1].text == "suffix");
+    }
+
+    CHECK(lines[2].start_ms == 15750);
+    CHECK(lines[2].text == "Simple synced line");
+    CHECK(lines[2].words.empty());
+}
+
+void test_lyrics_cache_invalidation_for_leaked_spans()
+{
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() / "crossfade_ios_lyrics_cache_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_dir, ec);
+
+    CHECK(cf_init(tmp_dir.string().c_str(), true));
+
+    // Seed a corrupted cached entry containing raw <span...>; cf_lyrics must NOT serve it.
+    CHECK(core_cache::put(
+        "lyrics", "badSpan1234:en",
+        R"json({"version":2,"synced":true,"source":"Unison","lines":[{"t":10,"text":"Main (<span begin=\"11\">echo)"}]})json"));
+    char *corrupt_res = cf_lyrics("badSpan1234", "en");
+    CHECK(corrupt_res != nullptr);
+    if (corrupt_res)
+    {
+        const std::string payload(corrupt_res);
+        CHECK(payload.find("<span") == std::string::npos);
+        cf_free_string(corrupt_res);
+    }
+
+    // Seed a clean v3 Unison entry with bg_text/bg_words; cf_lyrics must serve it from cache.
+    const std::string clean_v3 =
+        R"({"version":3,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
+    CHECK(core_cache::put("lyrics", "v3Clean1234:en", clean_v3));
+    char *clean_res = cf_lyrics("v3Clean1234", "en");
+    CHECK(clean_res != nullptr);
+    if (clean_res)
+    {
+        jsonv::Value env;
+        std::string err;
+        CHECK(jsonv::Value::parse(clean_res, env, err));
+        CHECK(env.boolean("ok"));
+        CHECK(env["data"]["version"].as_int() == 3);
+        CHECK(env["data"]["lines"].at(0).str("bg_text") == "echo");
+        CHECK(env["data"]["lines"].at(0)["bg_words"].size() == 1);
+        cf_free_string(clean_res);
+    }
+
+    cf_shutdown();
+    std::filesystem::remove_all(tmp_dir, ec);
+}
 } // namespace
 
 int main()
@@ -200,6 +418,9 @@ int main()
     test_sapisid_hash();
     test_aac_format_selection_for_avplayer();
     test_bridge_lifecycle_auth_and_sqlite_cache();
+    test_ttml_nested_spans_and_bg_vocals();
+    test_rich_lrc_subsecond_and_prefix();
+    test_lyrics_cache_invalidation_for_leaked_spans();
 
     if (g_failures == 0)
     {

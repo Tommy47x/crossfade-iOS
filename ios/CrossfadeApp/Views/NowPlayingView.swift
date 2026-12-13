@@ -9,6 +9,7 @@ struct NowPlayingView: View {
 
     @State private var showQueueSheet = false
     @State private var showSleepSheet = false
+    @State private var showLyrics = false
 
     private var accentPrimary: Color {
         if library.dynamicArtworkColors, let p = paletteStore.currentPalette {
@@ -109,7 +110,7 @@ struct NowPlayingView: View {
                     Circle()
                         .fill(accentPrimary)
                         .frame(width: 6, height: 6)
-                    Text(player.isCrossfading ? "CROSSFADING" : "NOW PLAYING")
+                    Text(player.isCrossfading ? "CROSSFADING" : (showLyrics ? "LYRICS" : "NOW PLAYING"))
                         .font(.system(size: 11, weight: .heavy, design: .rounded))
                         .tracking(1.1)
                         .foregroundColor(.white.opacity(0.9))
@@ -148,60 +149,78 @@ struct NowPlayingView: View {
                     .foregroundColor(accentPrimary)
             }
 
-            Spacer(minLength: 4)
-
             if let track = player.currentTrack {
-                ArtworkImageView(
-                    url: track.highResArtworkURL,
-                    size: artSize,
-                    cornerRadius: 24
-                )
-                .shadow(color: accentPrimary.opacity(0.32), radius: 24, x: 0, y: 12)
-                .scaleEffect(player.isPlaying ? 1.0 : 0.94)
-                .animation(.spring(response: 0.4, dampingFraction: 0.75), value: player.isPlaying)
-
-                Spacer(minLength: 4)
-
-                // Track info + Offline Download / Like buttons
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(track.title)
-                            .font(.system(size: 21, weight: .heavy, design: .rounded))
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-
-                        Text(track.artist)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundColor(CrossfadeTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-
-                    Button {
-                        if library.isDownloaded(track) {
-                            library.removeDownload(track)
-                        } else {
-                            Task { await library.downloadTrackOffline(track) }
+                if showLyrics {
+                    // Compact header + on-demand synced Lyrics stage
+                    HStack(alignment: .center, spacing: 12) {
+                        Button {
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                showLyrics = false
+                            }
+                        } label: {
+                            ArtworkImageView(
+                                url: track.highResArtworkURL,
+                                size: 46,
+                                cornerRadius: 10
+                            )
                         }
-                    } label: {
-                        if library.downloadingIds.contains(track.id) {
-                            ProgressView()
-                                .tint(accentPrimary)
-                                .frame(width: 24, height: 24)
-                        } else {
-                            Image(systemName: library.isDownloaded(track) ? "arrow.down.circle.fill" : "arrow.down.circle")
-                                .font(.system(size: 22))
-                                .foregroundColor(library.isDownloaded(track) ? accentPrimary : .white.opacity(0.75))
-                        }
-                    }
 
-                    Button {
-                        library.toggleLike(track)
-                    } label: {
-                        Image(systemName: library.isLiked(track) ? "heart.fill" : "heart")
-                            .font(.system(size: 23))
-                            .foregroundColor(library.isLiked(track) ? accentPrimary : .white.opacity(0.8))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.title)
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+
+                            Text(track.artist)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(CrossfadeTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 4)
+
+                        trackActionButtons(for: track)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+
+                    LyricsView(
+                        track: track,
+                        accentPrimary: accentPrimary,
+                        accentSecondary: accentSecondary
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+                } else {
+                    Spacer(minLength: 4)
+
+                    ArtworkImageView(
+                        url: track.highResArtworkURL,
+                        size: artSize,
+                        cornerRadius: 24
+                    )
+                    .shadow(color: accentPrimary.opacity(0.32), radius: 24, x: 0, y: 12)
+                    .scaleEffect(player.isPlaying ? 1.0 : 0.94)
+                    .animation(.spring(response: 0.4, dampingFraction: 0.75), value: player.isPlaying)
+
+                    Spacer(minLength: 4)
+
+                    // Track info + Offline Download / Like buttons
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(track.title)
+                                .font(.system(size: 21, weight: .heavy, design: .rounded))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+
+                            Text(track.artist)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(CrossfadeTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer()
+
+                        trackActionButtons(for: track)
                     }
                 }
 
@@ -285,15 +304,40 @@ struct NowPlayingView: View {
                     }
                 }
 
-                // Bottom quick actions: Radio & Up Next Queue
-                HStack(spacing: 12) {
+                // Bottom quick actions: Lyrics, Radio & Up Next Queue
+                HStack(spacing: 10) {
+                    Button {
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                            showLyrics.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
+                            Text("Lyrics")
+                                .font(.system(size: 14, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .glassSurface(cornerRadius: 16, highlightOpacity: showLyrics ? 0.32 : 0.14)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(
+                                    showLyrics ? accentPrimary.opacity(0.7) : Color.clear,
+                                    lineWidth: 1.2
+                                )
+                        )
+                        .foregroundColor(showLyrics ? accentPrimary : .white)
+                    }
+
                     Button {
                         player.startRadio(from: track)
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Image(systemName: "dot.radiowaves.left.and.right")
-                            Text("Start Radio")
+                            Text("Radio")
                                 .font(.system(size: 14, weight: .bold))
+                                .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -304,21 +348,54 @@ struct NowPlayingView: View {
                     Button {
                         showQueueSheet = true
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Image(systemName: "list.bullet")
                             Text("Queue (\(player.queue.count))")
                                 .font(.system(size: 14, weight: .bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
-                        .padding(.horizontal, 18)
+                        .padding(.horizontal, 15)
                         .padding(.vertical, 12)
                         .glassSurface(cornerRadius: 16)
                         .foregroundColor(.white)
                     }
                 }
                 .padding(.bottom, 14)
+            } else {
+                Spacer(minLength: 4)
             }
         }
         .padding(.horizontal, 22)
+    }
+
+    @ViewBuilder
+    private func trackActionButtons(for track: Track) -> some View {
+        Button {
+            if library.isDownloaded(track) {
+                library.removeDownload(track)
+            } else {
+                Task { await library.downloadTrackOffline(track) }
+            }
+        } label: {
+            if library.downloadingIds.contains(track.id) {
+                ProgressView()
+                    .tint(accentPrimary)
+                    .frame(width: 24, height: 24)
+            } else {
+                Image(systemName: library.isDownloaded(track) ? "arrow.down.circle.fill" : "arrow.down.circle")
+                    .font(.system(size: 22))
+                    .foregroundColor(library.isDownloaded(track) ? accentPrimary : .white.opacity(0.75))
+            }
+        }
+
+        Button {
+            library.toggleLike(track)
+        } label: {
+            Image(systemName: library.isLiked(track) ? "heart.fill" : "heart")
+                .font(.system(size: 23))
+                .foregroundColor(library.isLiked(track) ? accentPrimary : .white.opacity(0.8))
+        }
     }
 
     private func formatSec(_ sec: Double) -> String {

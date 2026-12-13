@@ -36,6 +36,36 @@ bool search_all(const std::string &query, int limit, std::string &json,
 bool library_playlists(std::string &json, std::string &error);
 bool lyrics(const std::string &video_id, const std::string &target_lang,
             std::string &json, std::string &error);
+
+struct LyricWord
+{
+    int start_ms = 0;
+    int end_ms = 0;
+    std::string text;
+};
+
+struct LyricLine
+{
+    int start_ms = 0;
+    int end_ms = 0;
+    std::string text;
+    std::vector<LyricWord> words;
+    std::string bg_text;
+    std::vector<LyricWord> bg_words;
+    bool is_background = false;
+    std::string translation;
+    std::string bg_translation;
+    std::string romanization;
+};
+
+std::vector<LyricLine> parse_ttml(const std::string &xml);
+std::vector<LyricLine> parse_rich_lrc(const std::string &lrc);
+std::string serialize_lyrics_json(const std::vector<LyricLine> &lines,
+                                  const std::string &source,
+                                  const std::string &language,
+                                  const std::string &translation_state,
+                                  const std::string &translation_lang,
+                                  int version = 3);
 // Song "About" data: description, view count, publish date and category from
 // the same player/microformat response as the meta lookup.
 bool song_about(const std::string &video_id, std::string &json, std::string &error);
