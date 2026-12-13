@@ -328,9 +328,10 @@ char *cf_lyrics(const char *video_id, const char *target_lang)
     auto is_stale_cache = [&](const std::string &payload) {
         if (has_leaked_span(payload))
             return true;
-        // Re-fetch pre-v3 Unison caches so millisecond timing & bg_words apply.
-        if (payload.find("\"source\":\"Unison\"") != std::string::npos &&
-            payload.find("\"version\":3") == std::string::npos)
+        // Re-fetch pre-v4 cached lyrics so new providers (lrc.red, SimpMusic,
+        // fixed YTM timed, LRCLIB word-sync) and query normalization apply.
+        if (payload.find("\"version\":2") != std::string::npos ||
+            payload.find("\"version\":3") != std::string::npos)
             return true;
         return false;
     };

@@ -306,7 +306,7 @@ void test_ttml_nested_spans_and_bg_vocals()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(json, root, err));
-    CHECK(root["version"].as_int() == 3);
+    CHECK(root["version"].as_int() == 4);
     CHECK(root.boolean("synced"));
     CHECK(root["lines"].size() == 4);
     CHECK(root["lines"].at(0).boolean("is_background"));
@@ -389,11 +389,11 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         cf_free_string(corrupt_res);
     }
 
-    // Seed a clean v3 Unison entry with bg_text/bg_words; cf_lyrics must serve it from cache.
-    const std::string clean_v3 =
-        R"({"version":3,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
-    CHECK(core_cache::put("lyrics", "v3Clean1234:en", clean_v3));
-    char *clean_res = cf_lyrics("v3Clean1234", "en");
+    // Seed a clean v4 Unison entry with bg_text/bg_words; cf_lyrics must serve it from cache.
+    const std::string clean_v4 =
+        R"({"version":4,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
+    CHECK(core_cache::put("lyrics", "v4Clean1234:en", clean_v4));
+    char *clean_res = cf_lyrics("v4Clean1234", "en");
     CHECK(clean_res != nullptr);
     if (clean_res)
     {
@@ -401,7 +401,7 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         std::string err;
         CHECK(jsonv::Value::parse(clean_res, env, err));
         CHECK(env.boolean("ok"));
-        CHECK(env["data"]["version"].as_int() == 3);
+        CHECK(env["data"]["version"].as_int() == 4);
         CHECK(env["data"]["lines"].at(0).str("bg_text") == "echo");
         CHECK(env["data"]["lines"].at(0)["bg_words"].size() == 1);
         cf_free_string(clean_res);
@@ -409,6 +409,158 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
 
     cf_shutdown();
     std::filesystem::remove_all(tmp_dir, ec);
+}
+
+void test_title_and_artist_cleaning()
+{
+    CHECK(native::clean_artist_name("Irina Rimes - Topic") == "Irina Rimes");
+    CHECK(native::clean_artist_name("LinkinParkVEVO") == "LinkinPark");
+    CHECK(native::clean_song_title("How You Love Me (feat. Bright Lights)") == "How You Love Me");
+    CHECK(native::clean_song_title("Linkin Park - In The End [Official HD Music Video]",
+                                   "Linkin Park") == "In The End");
+    CHECK(native::clean_song_title("Visele (Videoclip Oficial)") == "Visele");
+    CHECK(native::clean_song_title("Track ft. Guest (2020 Remastered) (Explicit)") == "Track");
+    CHECK(native::clean_song_title("Creep (Acoustic)") == "Creep (Acoustic)");
+}
+
+void test_ytm_string_cue_and_description_fallback()
+{
+    const std::string ytm_timed_json = R"({
+        "contents": {
+            "sectionListRenderer": {
+                "contents": [{
+                    "musicTimedLyricsRenderer": {
+                        "timedLyricsData": [
+                            {"lyricLine": "It starts with", "cueRange": {"startTimeMilliseconds": "17860", "endTimeMilliseconds": "19500"}},
+                            {"lyricLine": "One thing", "cueRange": {"startTimeMilliseconds": "19500", "endTimeMilliseconds": "21500"}}
+                        ],
+                        "sourceMessage": "Source: LyricFind"
+                    }
+                }]
+            }
+        }
+    })";
+    const std::string parsed = native::parse_ytm_lyrics_json(ytm_timed_json);
+    CHECK(!parsed.empty());
+    jsonv::Value root;
+    std::string err;
+    CHECK(jsonv::Value::parse(parsed, root, err));
+    CHECK(root["version"].as_int() == 4);
+    CHECK(root.boolean("synced"));
+    CHECK(root.str("source") == "LyricFind");
+    CHECK(root["lines"].size() == 2);
+    CHECK(root["lines"].at(0)["t"].as_double() > 17.85 &&
+          root["lines"].at(0)["t"].as_double() < 17.87);
+    CHECK(root["lines"].at(0)["end"].as_double() > 19.49 &&
+          root["lines"].at(0)["end"].as_double() < 19.51);
+
+    const std::string ytm_plain_json = R"({
+        "contents": {
+            "sectionListRenderer": {
+                "contents": [{
+                    "musicDescriptionShelfRenderer": {
+                        "description": {"runs": [{"text": "Line one\nLine two"}]},
+                        "footer": {"runs": [{"text": "Source: Musixmatch"}]}
+                    }
+                }]
+            }
+        }
+    })";
+    const std::string plain_parsed = native::parse_ytm_lyrics_json(ytm_plain_json);
+    CHECK(!plain_parsed.empty());
+    jsonv::Value plain_root;
+    CHECK(jsonv::Value::parse(plain_parsed, plain_root, err));
+    CHECK(!plain_root.boolean("synced"));
+    CHECK(plain_root.str("source") == "Musixmatch");
+    CHECK(plain_root["lines"].size() == 2);
+    CHECK(plain_root["lines"].at(0).str("text") == "Line one");
+}
+
+void test_lrclib_yaml_word_sync()
+{
+    const std::string yaml =
+        "version: '1.0'\n"
+        "metadata:\n"
+        "  title: In the End\n"
+        "  instrumental: false\n"
+        "  language: en\n"
+        "lines:\n"
+        "- text: It don't matter\n"
+        "  start_ms: 17920\n"
+        "  end_ms: 19288\n"
+        "  words:\n"
+        "  - text: 'It '\n"
+        "    start_ms: 17920\n"
+        "  - text: 'don''t '\n"
+        "    start_ms: 18400\n"
+        "  - text: 'matter '\n"
+        "    start_ms: 18800\n"
+        "- text: Next line\n"
+        "  start_ms: 20000\n"
+        "  end_ms: 22000\n";
+
+    std::string lang;
+    bool instrumental = true;
+    const std::vector<native::LyricLine> lines =
+        native::parse_lrclib_yaml(yaml, lang, instrumental);
+    CHECK(!instrumental);
+    CHECK(lang == "en");
+    CHECK(lines.size() == 2);
+    if (lines.size() == 2)
+    {
+        CHECK(lines[0].start_ms == 17920);
+        CHECK(lines[0].end_ms == 19288);
+        CHECK(lines[0].words.size() == 3);
+        if (lines[0].words.size() == 3)
+        {
+            CHECK(lines[0].words[0].text == "It ");
+            CHECK(lines[0].words[0].end_ms == 18400);
+            CHECK(lines[0].words[1].text == "don't ");
+            CHECK(lines[0].words[1].end_ms == 18800);
+            CHECK(lines[0].words[2].text == "matter");
+            CHECK(lines[0].words[2].end_ms == 19288);
+        }
+    }
+
+    const std::string inst_yaml =
+        "version: '1.0'\n"
+        "metadata:\n"
+        "  instrumental: true\n"
+        "lines:\n"
+        "- text: la\n"
+        "  start_ms: 1000\n";
+    CHECK(native::parse_lrclib_yaml(inst_yaml, lang, instrumental).empty());
+    CHECK(instrumental);
+}
+
+void test_simpmusic_rich_lrc_spacing()
+{
+    const std::string simp =
+        "[00:17.91] <00:17.91> It <00:17.97>   <00:17.99> starts<00:18.50>\n"
+        "[00:18.50]<00:18.50> with<00:19.00> one<00:19.50>\n";
+    const std::vector<native::LyricLine> lines = native::parse_rich_lrc(simp);
+    CHECK(lines.size() == 2);
+    if (lines.size() == 2)
+    {
+        CHECK(lines[0].text == "It starts");
+        CHECK(lines[0].words.size() == 2);
+        if (lines[0].words.size() == 2)
+        {
+            CHECK(lines[0].words[0].text == "It ");
+            CHECK(lines[0].words[0].start_ms == 17910);
+            CHECK(lines[0].words[0].end_ms == 17970);
+            CHECK(lines[0].words[1].text == "starts");
+            CHECK(lines[0].words[1].start_ms == 17990);
+            CHECK(lines[0].words[1].end_ms == 18500);
+        }
+        CHECK(lines[1].text == "with one");
+        CHECK(lines[1].words.size() == 2);
+        if (lines[1].words.size() == 2)
+        {
+            CHECK(lines[1].words[0].text == "with ");
+            CHECK(lines[1].words[1].text == "one");
+        }
+    }
 }
 } // namespace
 
@@ -421,6 +573,10 @@ int main()
     test_ttml_nested_spans_and_bg_vocals();
     test_rich_lrc_subsecond_and_prefix();
     test_lyrics_cache_invalidation_for_leaked_spans();
+    test_title_and_artist_cleaning();
+    test_ytm_string_cue_and_description_fallback();
+    test_lrclib_yaml_word_sync();
+    test_simpmusic_rich_lrc_spacing();
 
     if (g_failures == 0)
     {

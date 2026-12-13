@@ -101,6 +101,8 @@ final class AudioPlayerManager: ObservableObject {
     private var preloadedSlotItem: (slot: Int, videoId: String, item: AVPlayerItem)?
     private var prefetchingId: String?
     private var isFetchingRadio: Bool = false
+    private var radioGeneration: Int = 0
+    private var radioTask: Task<Void, Never>?
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
     private var currentLoadGeneration: Int = 0
     private var authoritativeDuration: Double?
@@ -304,6 +306,10 @@ final class AudioPlayerManager: ObservableObject {
 
     func play(track: Track, in contextQueue: [Track]? = nil, presentFullPlayer: Bool = false) {
         if let list = contextQueue, !list.isEmpty {
+            radioGeneration += 1
+            radioTask?.cancel()
+            radioTask = nil
+            isFetchingRadio = false
             queue = list
             currentIndex = list.firstIndex(where: { $0.id == track.id }) ?? 0
         } else if let existingIdx = queue.firstIndex(where: { $0.id == track.id }) {
@@ -320,6 +326,10 @@ final class AudioPlayerManager: ObservableObject {
 
     func playAll(_ tracks: [Track], shuffled: Bool = false) {
         guard !tracks.isEmpty else { return }
+        radioGeneration += 1
+        radioTask?.cancel()
+        radioTask = nil
+        isFetchingRadio = false
         isShuffleEnabled = shuffled
         queue = shuffled ? tracks.shuffled() : tracks
         currentIndex = 0
@@ -352,9 +362,9 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
 
-    func startRadio(from seedTrack: Track) {
-        play(track: seedTrack, in: [seedTrack], presentFullPlayer: true)
-        Task {
+    func startRadio(from seedTrack: Track, presentFullPlayer: Bool = true) {
+        play(track: seedTrack, in: [seedTrack], presentFullPlayer: presentFullPlayer)
+        radioTask = Task {
             await extendQueueWithRadio(seedId: seedTrack.id)
         }
     }
@@ -842,16 +852,23 @@ final class AudioPlayerManager: ObservableObject {
 
     private func extendQueueWithRadio(seedId: String) async {
         guard !isFetchingRadio, !seedId.isEmpty else { return }
+        let gen = radioGeneration
         isFetchingRadio = true
-        defer { isFetchingRadio = false }
+        defer {
+            if gen == self.radioGeneration {
+                self.isFetchingRadio = false
+            }
+        }
 
         guard let tracks = try? await CoreBridge.shared.fetchRadio(videoId: seedId, limit: 25) else {
             return
         }
+        guard !Task.isCancelled, gen == self.radioGeneration else { return }
         let existingIds = Set(queue.map(\.id))
         let fresh = tracks.filter { !existingIds.contains($0.id) }
         if !fresh.isEmpty {
             queue.append(contentsOf: fresh)
+            prefetchUpcomingTrackIfNeeded()
         }
     }
 

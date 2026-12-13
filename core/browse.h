@@ -58,14 +58,20 @@ struct LyricLine
     std::string romanization;
 };
 
+std::string clean_artist_name(const std::string &artist);
+std::string clean_song_title(const std::string &title, const std::string &artist = "");
 std::vector<LyricLine> parse_ttml(const std::string &xml);
 std::vector<LyricLine> parse_rich_lrc(const std::string &lrc);
+std::vector<LyricLine> parse_lrclib_yaml(const std::string &yaml,
+                                         std::string &out_language,
+                                         bool &out_instrumental);
+std::string parse_ytm_lyrics_json(const std::string &ytm_response_json);
 std::string serialize_lyrics_json(const std::vector<LyricLine> &lines,
                                   const std::string &source,
                                   const std::string &language,
                                   const std::string &translation_state,
                                   const std::string &translation_lang,
-                                  int version = 3);
+                                  int version = 4);
 // Song "About" data: description, view count, publish date and category from
 // the same player/microformat response as the meta lookup.
 bool song_about(const std::string &video_id, std::string &json, std::string &error);

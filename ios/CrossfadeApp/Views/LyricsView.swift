@@ -51,7 +51,7 @@ struct LyricsView: View {
     @State private var scrollPauseTask: Task<Void, Never>?
 
     private var effectiveTargetLang: String {
-        library.lyricsTranslationEnabled ? library.lyricsTranslationLang : "en"
+        library.lyricsTranslationEnabled ? library.lyricsTranslationLang : "off"
     }
 
     private var fetchTaskId: String {

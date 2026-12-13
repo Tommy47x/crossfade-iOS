@@ -227,7 +227,7 @@ struct SearchView: View {
                     album: item.album ?? "",
                     thumbnailUrl: item.thumbnailUrl ?? ""
                 )
-                player.play(track: track, presentFullPlayer: true)
+                player.startRadio(from: track, presentFullPlayer: true)
             } label: {
                 suggestionRowBody(item)
             }
@@ -264,7 +264,7 @@ struct SearchView: View {
     @ViewBuilder
     private func resultsContent(_ res: SearchAllResponse) -> some View {
         if filter == .all, let top = res.top {
-            topResultCard(top, songsContext: res.songs)
+            topResultCard(top)
         }
 
         if (filter == .all || filter == .songs), !res.songs.isEmpty {
@@ -276,7 +276,7 @@ struct SearchView: View {
             ForEach(res.songs) { song in
                 TrackRowView(track: song) {
                     isSearchFocused = false
-                    player.play(track: song, in: res.songs)
+                    player.startRadio(from: song, presentFullPlayer: false)
                 }
             }
         }
@@ -349,7 +349,7 @@ struct SearchView: View {
     }
 
     @ViewBuilder
-    private func topResultCard(_ top: SearchTopCard, songsContext: [Track]) -> some View {
+    private func topResultCard(_ top: SearchTopCard) -> some View {
         Text("Top Result")
             .font(.system(size: 18, weight: .bold, design: .rounded))
             .foregroundColor(.white)
@@ -371,8 +371,7 @@ struct SearchView: View {
         } else if let track = top.asTrack() {
             Button {
                 isSearchFocused = false
-                let list = [track] + songsContext.filter { $0.id != track.id }
-                player.play(track: track, in: list, presentFullPlayer: true)
+                player.startRadio(from: track, presentFullPlayer: true)
             } label: {
                 topCardBody(top)
             }
