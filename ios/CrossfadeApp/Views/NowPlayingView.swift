@@ -44,15 +44,18 @@ struct NowPlayingView: View {
                 .environmentObject(library)
         }
         .sheet(isPresented: $showArtistSheet) {
-            if let track = player.currentTrack, !track.artistId.isEmpty {
+            if let track = player.currentTrack, !track.artist.isEmpty {
                 NavigationStack {
-                    ArtistDetailView(browseId: track.artistId, initialName: track.artist)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("Done") { showArtistSheet = false }
-                                    .foregroundColor(accentPrimary)
-                            }
+                    ArtistSheetLoaderView(
+                        artistId: track.artistId,
+                        artistName: track.artist
+                    )
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { showArtistSheet = false }
+                                .foregroundColor(accentPrimary)
                         }
+                    }
                 }
                 .environmentObject(player)
                 .environmentObject(library)
@@ -381,23 +384,26 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func artistButton(for track: Track, font: Font) -> some View {
-        if !track.artistId.isEmpty {
+        if !track.artist.isEmpty {
             Button {
                 showArtistSheet = true
             } label: {
-                Text(track.artist)
-                    .font(font)
-                    .foregroundColor(CrossfadeTheme.textSecondary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(track.artist)
+                        .font(font)
+                        .foregroundColor(CrossfadeTheme.textSecondary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(CrossfadeTheme.textMuted)
+                }
             }
             .buttonStyle(.plain)
-        } else {
-            Text(track.artist)
-                .font(font)
-                .foregroundColor(CrossfadeTheme.textSecondary)
-                .lineLimit(1)
         }
     }
+
+    @ViewBuilder
+    private func trackActionButtons(for track: Track) -> some View {
 
     @ViewBuilder
     private func trackActionButtons(for track: Track) -> some View {
