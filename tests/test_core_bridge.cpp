@@ -306,7 +306,7 @@ void test_ttml_nested_spans_and_bg_vocals()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(json, root, err));
-    CHECK(root["version"].as_int() == 6);
+    CHECK(root["version"].as_int() == 7);
     CHECK(root.boolean("synced"));
     CHECK(root["lines"].size() == 4);
     CHECK(root["lines"].at(0).boolean("is_background"));
@@ -415,11 +415,11 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         cf_free_string(agent_res);
     }
 
-    // Seed a clean v6 Unison entry with bg_text/bg_words/agent; cf_lyrics must serve it from cache.
-    const std::string clean_v6 =
-        R"({"version":6,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","agent":"v1","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
-    CHECK(core_cache::put("lyrics", "v6Clean1234:en", clean_v6));
-    char *clean_res = cf_lyrics("v6Clean1234", "en");
+    // Seed a clean v7 Unison entry with bg_text/bg_words/agent; cf_lyrics must serve it from cache.
+    const std::string clean_v7 =
+        R"({"version":7,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","agent":"v1","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
+    CHECK(core_cache::put("lyrics", "v7Clean1234:en", clean_v7));
+    char *clean_res = cf_lyrics("v7Clean1234", "en");
     CHECK(clean_res != nullptr);
     if (clean_res)
     {
@@ -427,7 +427,7 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         std::string err;
         CHECK(jsonv::Value::parse(clean_res, env, err));
         CHECK(env.boolean("ok"));
-        CHECK(env["data"]["version"].as_int() == 6);
+        CHECK(env["data"]["version"].as_int() == 7);
         CHECK(env["data"]["lines"].at(0).str("agent") == "v1");
         CHECK(env["data"]["lines"].at(0).str("bg_text") == "echo");
         CHECK(env["data"]["lines"].at(0)["bg_words"].size() == 1);
@@ -472,7 +472,7 @@ void test_ytm_string_cue_and_description_fallback()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(parsed, root, err));
-    CHECK(root["version"].as_int() == 6);
+    CHECK(root["version"].as_int() == 7);
     CHECK(root.boolean("synced"));
     CHECK(root.str("source") == "LyricFind");
     CHECK(root["lines"].size() == 2);
@@ -809,7 +809,7 @@ void test_duet_agents_ttml_and_lrc()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(json, root, err));
-    CHECK(root["version"].as_int() == 6);
+    CHECK(root["version"].as_int() == 7);
     CHECK(root["lines"].at(0).str("agent") == "v1");
     CHECK(root["lines"].at(1).str("agent") == "v2");
     CHECK(root["lines"].at(2).str("agent") == "v1000");
@@ -840,6 +840,51 @@ void test_duet_agents_ttml_and_lrc()
         CHECK(slines[2].agent == "v2");
         CHECK(slines[2].text == "Plain duet");
         CHECK(slines[2].bg_text == "echo");
+    }
+
+    // <body ttm:agent="v2"> inheritance across multi-singer track.
+    const std::string body_agent_ttml = R"(
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+  <head><metadata>
+    <ttm:agent xml:id="v1" type="person"/>
+    <ttm:agent xml:id="v2" type="person"/>
+  </metadata></head>
+  <body dur="3:36.941" ttm:agent="v2">
+    <div>
+      <p begin="1s" end="3s"><span begin="1s" end="3s">Inherited from body</span></p>
+      <p begin="3s" end="5s" ttm:agent="v1"><span begin="3s" end="5s">Explicit v1</span></p>
+    </div>
+  </body>
+</tt>
+)";
+    const std::vector<native::LyricLine> blines = native::parse_ttml(body_agent_ttml);
+    CHECK(blines.size() == 2);
+    if (blines.size() == 2)
+    {
+        CHECK(blines[0].agent == "v2");
+        CHECK(blines[1].agent == "v1");
+    }
+
+    // Single-agent `type="group"` track must clear agent so band tracks stay left-aligned.
+    const std::string single_group_ttml = R"(
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+  <head><metadata>
+    <ttm:agent xml:id="v1" type="group"/>
+  </metadata></head>
+  <body ttm:agent="v1">
+    <div>
+      <p begin="1s" end="3s"><span begin="1s" end="3s">Band line one</span></p>
+      <p begin="3s" end="5s" ttm:agent="v1"><span begin="3s" end="5s">Band line two</span></p>
+    </div>
+  </body>
+</tt>
+)";
+    const std::vector<native::LyricLine> glines = native::parse_ttml(single_group_ttml);
+    CHECK(glines.size() == 2);
+    if (glines.size() == 2)
+    {
+        CHECK(glines[0].agent.empty());
+        CHECK(glines[1].agent.empty());
     }
 }
 } // namespace

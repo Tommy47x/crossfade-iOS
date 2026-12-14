@@ -338,12 +338,13 @@ char *cf_lyrics(const char *video_id, const char *target_lang)
     auto is_stale_cache = [&](const std::string &payload) {
         if (has_corrupt_markup_or_entities(payload))
             return true;
-        // Re-fetch pre-v6 cached lyrics so duet agent alignment & parenthesized
-        // background vocal splitting apply.
+        // Re-fetch pre-v7 cached lyrics so body-level agent inheritance,
+        // single-agent normalization, and duet alignment apply.
         if (payload.find("\"version\":2") != std::string::npos ||
             payload.find("\"version\":3") != std::string::npos ||
             payload.find("\"version\":4") != std::string::npos ||
-            payload.find("\"version\":5") != std::string::npos)
+            payload.find("\"version\":5") != std::string::npos ||
+            payload.find("\"version\":6") != std::string::npos)
             return true;
         return false;
     };

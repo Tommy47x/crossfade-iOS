@@ -400,16 +400,16 @@ private struct LyricLineRow: View {
         guard hasMultipleSingers else { return 0 }
         switch alignment {
         case .leading: return 0
-        case .center: return 16
-        case .trailing: return 30
+        case .center: return 24
+        case .trailing: return 64
         }
     }
 
     private var trailingPadding: CGFloat {
         guard hasMultipleSingers else { return 0 }
         switch alignment {
-        case .leading: return 30
-        case .center: return 16
+        case .leading: return 64
+        case .center: return 24
         case .trailing: return 0
         }
     }

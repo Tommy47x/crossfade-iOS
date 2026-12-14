@@ -665,11 +665,10 @@ struct LyricsPayload: Codable, Equatable {
         let rawAgents = lines.map { $0.agent?.lowercased() }
         let nonEmpty = Set(rawAgents.compactMap { $0 })
         if nonEmpty.count > 1 { return true }
-        if nonEmpty.contains("v1000") || nonEmpty.contains(where: { $0.hasPrefix("g") }) {
-            return true
-        }
         let hasUntagged = rawAgents.contains(nil)
-        if hasUntagged && nonEmpty.contains(where: { $0 == "v2" || $0 == "v2000" || $0.hasPrefix("o") }) {
+        if hasUntagged && nonEmpty.contains(where: {
+            $0 == "v2" || $0 == "v2000" || $0 == "v1000" || $0.hasPrefix("g") || $0.hasPrefix("o")
+        }) {
             return true
         }
         return false

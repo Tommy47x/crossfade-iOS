@@ -4103,7 +4103,7 @@ std::string finalize_lyrics_lines(std::vector<LyricLine> &lines,
             translation_state = applied ? "done" : "not_needed";
     }
     return serialize_lyrics_json(lines, source, language, translation_state,
-                                 skip_translate ? std::string() : target, 6);
+                                 skip_translate ? std::string() : target, 7);
 }
 
 bool parse_unison_reply(const std::string &body, LyricMatch &out)
@@ -4194,6 +4194,7 @@ std::vector<LyricLine> parse_ttml(const std::string &xml)
     std::size_t pos = 0;
     std::size_t xml_end = xml.size();
     std::size_t head_end = xml.size();
+    std::string body_tag;
     const std::size_t body_open = xml.find("<body");
     if (body_open != std::string::npos && body_open + 5 < xml.size() &&
         is_tag_boundary(xml[body_open + 5]))
@@ -4202,6 +4203,7 @@ std::vector<LyricLine> parse_ttml(const std::string &xml)
         const std::size_t bte = find_tag_end(xml, body_open, xml.size());
         if (bte != std::string::npos)
         {
+            body_tag = xml.substr(body_open, bte - body_open + 1);
             pos = bte + 1;
             const std::size_t body_close = xml.find("</body>", pos);
             if (body_close != std::string::npos)
@@ -4292,6 +4294,12 @@ std::vector<LyricLine> parse_ttml(const std::string &xml)
     };
 
     std::vector<std::string> div_agents;
+    if (!body_tag.empty())
+    {
+        const std::string body_agent = resolve_agent(ttml_agent_attr(body_tag));
+        if (!body_agent.empty())
+            div_agents.push_back(body_agent);
+    }
     while (pos < xml_end)
     {
         const std::size_t lt = xml.find('<', pos);
@@ -4462,6 +4470,22 @@ std::vector<LyricLine> parse_ttml(const std::string &xml)
         fill_word_end_times(out[i].bg_words, out[i].end_ms);
     }
     split_parenthesized_bg(out);
+
+    // Match Metrolist `isMultiAgent = agentMap.size > 1`: drop agent IDs when
+    // <= 1 distinct agent is used (e.g. solo artist or single band `type="group"`).
+    std::vector<std::string> distinct_agents;
+    for (const LyricLine &l : out)
+    {
+        if (!l.agent.empty() &&
+            std::find(distinct_agents.begin(), distinct_agents.end(), l.agent) ==
+                distinct_agents.end())
+            distinct_agents.push_back(l.agent);
+    }
+    if (distinct_agents.size() <= 1)
+    {
+        for (LyricLine &l : out)
+            l.agent.clear();
+    }
     return out;
 }
 
@@ -4613,6 +4637,22 @@ std::vector<LyricLine> parse_rich_lrc(const std::string &lrc)
         }
     }
     split_parenthesized_bg(out);
+
+    // Match Metrolist `isMultiAgent = agentMap.size > 1`: drop agent IDs when
+    // <= 1 distinct agent is used (e.g. solo artist or single band `type="group"`).
+    std::vector<std::string> distinct_agents;
+    for (const LyricLine &l : out)
+    {
+        if (!l.agent.empty() &&
+            std::find(distinct_agents.begin(), distinct_agents.end(), l.agent) ==
+                distinct_agents.end())
+            distinct_agents.push_back(l.agent);
+    }
+    if (distinct_agents.size() <= 1)
+    {
+        for (LyricLine &l : out)
+            l.agent.clear();
+    }
     return out;
 }
 
@@ -5053,7 +5093,7 @@ std::string parse_ytm_lyrics_json(const std::string &ytm_response_json)
     bool synced = false;
     if (!parse_ytm_lyrics_lines(ytm_response_json, lines, source, synced))
         return {};
-    return serialize_lyrics_json(lines, source, "", "not_needed", "", 6);
+    return serialize_lyrics_json(lines, source, "", "not_needed", "", 7);
 }
 
 bool lyrics(const std::string &video_id, const std::string &target_lang,
