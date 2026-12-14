@@ -502,6 +502,47 @@ private struct NowPlayingTimelineView: View {
 
 // MARK: - Up Next Queue Sheet
 
+private struct ArtistSheetLoaderView: View {
+    let artistId: String
+    let artistName: String
+
+    @State private var resolvedId: String?
+    @State private var isResolving = false
+
+    var body: some View {
+        Group {
+            if let id = resolvedId ?? (artistId.isEmpty ? nil : artistId) {
+                ArtistDetailView(browseId: id, initialName: artistName)
+            } else if isResolving {
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .tint(.white)
+                    Text("Loading \(artistName)…")
+                        .font(.system(size: 13))
+                        .foregroundColor(CrossfadeTheme.textSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(CrossfadeTheme.bgObsidian.ignoresSafeArea())
+            } else {
+                Text("Artist page unavailable")
+                    .font(.system(size: 14))
+                    .foregroundColor(CrossfadeTheme.textSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(CrossfadeTheme.bgObsidian.ignoresSafeArea())
+            }
+        }
+        .task {
+            guard artistId.isEmpty, resolvedId == nil else { return }
+            isResolving = true
+            defer { isResolving = false }
+            if let res = try? await CoreBridge.shared.searchAll(query: artistName, limit: 5),
+               let first = res.artists.first, !first.browseId.isEmpty {
+                resolvedId = first.browseId
+            }
+        }
+    }
+}
+
 struct QueueSheetView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
