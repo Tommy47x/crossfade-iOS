@@ -380,7 +380,6 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder
-    @ViewBuilder
     private func artistButton(for track: Track, font: Font) -> some View {
         if !track.artistId.isEmpty {
             Button {
@@ -400,6 +399,7 @@ struct NowPlayingView: View {
         }
     }
 
+    @ViewBuilder
     private func trackActionButtons(for track: Track) -> some View {
         Button {
             if library.isDownloaded(track) {
