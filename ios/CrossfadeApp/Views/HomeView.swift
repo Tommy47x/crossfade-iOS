@@ -54,7 +54,7 @@ struct HomeView: View {
                     await loadHomeFeed(force: false)
                 }
             }
-            .onChange(of: library.recentTracks.first?.id) { _, _ in
+            .onChange(of: player.currentTrack?.id) { _, _ in
                 Task { await loadHomeFeed(force: true) }
             }
             .sheet(isPresented: $showLoginSheet) {

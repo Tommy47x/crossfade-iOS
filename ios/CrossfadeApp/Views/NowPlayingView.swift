@@ -404,9 +404,6 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func trackActionButtons(for track: Track) -> some View {
-
-    @ViewBuilder
-    private func trackActionButtons(for track: Track) -> some View {
         Button {
             if library.isDownloaded(track) {
                 library.removeDownload(track)
