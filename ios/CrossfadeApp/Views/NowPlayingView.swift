@@ -10,6 +10,7 @@ struct NowPlayingView: View {
     @State private var showQueueSheet = false
     @State private var showSleepSheet = false
     @State private var showLyrics = false
+    @State private var showArtistSheet = false
 
     private var accentPrimary: Color {
         if library.dynamicArtworkColors, let p = paletteStore.currentPalette {
@@ -41,6 +42,21 @@ struct NowPlayingView: View {
             QueueSheetView()
                 .environmentObject(player)
                 .environmentObject(library)
+        }
+        .sheet(isPresented: $showArtistSheet) {
+            if let track = player.currentTrack, !track.artistId.isEmpty {
+                NavigationStack {
+                    ArtistDetailView(browseId: track.artistId, initialName: track.artist)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Done") { showArtistSheet = false }
+                                    .foregroundColor(accentPrimary)
+                            }
+                        }
+                }
+                .environmentObject(player)
+                .environmentObject(library)
+            }
         }
         .confirmationDialog("Sleep Timer", isPresented: $showSleepSheet, titleVisibility: .visible) {
             ForEach(SleepTimerChoice.allCases) { option in
@@ -171,10 +187,7 @@ struct NowPlayingView: View {
                                 .foregroundColor(.white)
                                 .lineLimit(1)
 
-                            Text(track.artist)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(CrossfadeTheme.textSecondary)
-                                .lineLimit(1)
+                            artistButton(for: track, font: .system(size: 13, weight: .medium))
                         }
 
                         Spacer(minLength: 4)
@@ -212,10 +225,7 @@ struct NowPlayingView: View {
                                 .foregroundColor(.white)
                                 .lineLimit(1)
 
-                            Text(track.artist)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundColor(CrossfadeTheme.textSecondary)
-                                .lineLimit(1)
+                            artistButton(for: track, font: .system(size: 15, weight: .medium))
                         }
 
                         Spacer()
@@ -370,6 +380,26 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder
+    @ViewBuilder
+    private func artistButton(for track: Track, font: Font) -> some View {
+        if !track.artistId.isEmpty {
+            Button {
+                showArtistSheet = true
+            } label: {
+                Text(track.artist)
+                    .font(font)
+                    .foregroundColor(CrossfadeTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Text(track.artist)
+                .font(font)
+                .foregroundColor(CrossfadeTheme.textSecondary)
+                .lineLimit(1)
+        }
+    }
+
     private func trackActionButtons(for track: Track) -> some View {
         Button {
             if library.isDownloaded(track) {

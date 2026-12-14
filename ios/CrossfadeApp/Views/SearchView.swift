@@ -20,6 +20,7 @@ struct SearchView: View {
     @State private var results: SearchAllResponse?
     @State private var isSearching = false
     @State private var errorMessage: String?
+    @State private var searchHistory: [String] = SearchView.loadHistory()
 
     var body: some View {
         NavigationStack {
@@ -139,21 +140,75 @@ struct SearchView: View {
     }
 
     private var emptySearchPrompt: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "sparkle.magnifyingglass")
-                .font(.system(size: 40))
-                .foregroundColor(library.accent.primary.opacity(0.75))
-            Text("Search the full YouTube Music catalog")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(.white)
-            Text("Play songs with crossfade, browse albums & artists, or download tracks offline.")
-                .font(.system(size: 13))
-                .foregroundColor(CrossfadeTheme.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+        Group {
+            if searchHistory.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "sparkle.magnifyingglass")
+                        .font(.system(size: 40))
+                        .foregroundColor(library.accent.primary.opacity(0.75))
+                    Text("Search the full YouTube Music catalog")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text("Play songs with crossfade, browse albums & artists, or download tracks offline.")
+                        .font(.system(size: 13))
+                        .foregroundColor(CrossfadeTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 56)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Recent Searches")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(CrossfadeTheme.textMuted)
+                        Spacer()
+                        Button("Clear") {
+                            searchHistory = []
+                            Self.saveHistory([])
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(library.accent.primary)
+                    }
+                    .padding(.top, 4)
+
+                    ForEach(searchHistory, id: \.self) { item in
+                        HStack(spacing: 12) {
+                            Button {
+                                query = item
+                                isSearchFocused = false
+                                Task { await performSearch(item) }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "clock.arrow.circlepath")
+                                        .foregroundColor(CrossfadeTheme.textMuted)
+                                    Text(item)
+                                        .font(.system(size: 15))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                searchHistory.removeAll { $0 == item }
+                                Self.saveHistory(searchHistory)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(CrossfadeTheme.textMuted)
+                                    .padding(6)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                }
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 56)
     }
 
     @ViewBuilder
@@ -429,6 +484,7 @@ struct SearchView: View {
     private func performSearch(_ raw: String) async {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        recordHistory(trimmed)
         submittedQuery = trimmed
         isSearching = true
         errorMessage = nil
@@ -439,5 +495,23 @@ struct SearchView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func recordHistory(_ term: String) {
+        var updated = searchHistory.filter { $0.caseInsensitiveCompare(term) != .orderedSame }
+        updated.insert(term, at: 0)
+        if updated.count > 15 { updated = Array(updated.prefix(15)) }
+        searchHistory = updated
+        Self.saveHistory(updated)
+    }
+
+    private static let historyKey = "crossfade_search_history"
+
+    private static func loadHistory() -> [String] {
+        UserDefaults.standard.stringArray(forKey: historyKey) ?? []
+    }
+
+    private static func saveHistory(_ items: [String]) {
+        UserDefaults.standard.set(items, forKey: historyKey)
     }
 }
