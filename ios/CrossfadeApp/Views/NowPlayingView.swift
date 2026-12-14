@@ -540,8 +540,6 @@ private struct ArtistSheetLoaderView: View {
             if let res = try? await CoreBridge.shared.searchAll(query: query, limit: 15) {
                 if let first = res.artists.first, !first.browseId.isEmpty {
                     resolvedId = first.browseId
-                } else if let top = res.topResult, top.kind == "artist", !top.id.isEmpty {
-                    resolvedId = top.id
                 } else if let songArtistId = res.songs.first(where: { !$0.artistId.isEmpty })?.artistId {
                     resolvedId = songArtistId
                 }
