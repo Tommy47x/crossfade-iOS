@@ -268,7 +268,32 @@ private struct SyncedLyricsScrollContainer: View {
 
     @EnvironmentObject private var player: AudioPlayerManager
 
+    private let hasMultipleSingers: Bool
+    private let lineAlignments: [Int: LyricAlignment]
+
     private static let lookaheadSec: Double = 0.10
+
+    init(
+        payload: LyricsPayload,
+        progress: PlaybackProgressModel,
+        accentPrimary: Color,
+        accentSecondary: Color,
+        showTranslations: Bool,
+        userScrolled: Binding<Bool>,
+        onUserDrag: @escaping () -> Void,
+        onTapLine: @escaping (LyricLine) -> Void
+    ) {
+        self.payload = payload
+        self.progress = progress
+        self.accentPrimary = accentPrimary
+        self.accentSecondary = accentSecondary
+        self.showTranslations = showTranslations
+        self._userScrolled = userScrolled
+        self.onUserDrag = onUserDrag
+        self.onTapLine = onTapLine
+        self.hasMultipleSingers = payload.hasMultipleSingers
+        self.lineAlignments = payload.computedLineAlignments()
+    }
 
     private var primaryActiveIndex: Int? {
         guard payload.synced, !payload.lines.isEmpty else { return nil }
@@ -304,6 +329,8 @@ private struct SyncedLyricsScrollContainer: View {
                         let active = isLineActive(line, primaryIdx: activeIdx)
                         LyricLineRow(
                             line: line,
+                            alignment: lineAlignments[line.index] ?? .leading,
+                            hasMultipleSingers: hasMultipleSingers,
                             isSyncedPayload: payload.synced,
                             isActive: active,
                             isPast: activeIdx.map { line.index < $0 } ?? false,
@@ -354,6 +381,8 @@ private struct SyncedLyricsScrollContainer: View {
 
 private struct LyricLineRow: View {
     let line: LyricLine
+    let alignment: LyricAlignment
+    let hasMultipleSingers: Bool
     let isSyncedPayload: Bool
     let isActive: Bool
     let isPast: Bool
@@ -367,8 +396,26 @@ private struct LyricLineRow: View {
     private static let mainFontSize: CGFloat = 25
     private static let bgFontSize: CGFloat = 15.5 // ~0.62x of main font size
 
+    private var leadingPadding: CGFloat {
+        guard hasMultipleSingers else { return 0 }
+        switch alignment {
+        case .leading: return 0
+        case .center: return 16
+        case .trailing: return 30
+        }
+    }
+
+    private var trailingPadding: CGFloat {
+        guard hasMultipleSingers else { return 0 }
+        switch alignment {
+        case .leading: return 30
+        case .center: return 16
+        case .trailing: return 0
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: alignment.horizontal, spacing: 6) {
             if line.bgBeforeMain && line.hasBackground {
                 backgroundSection
             }
@@ -385,6 +432,7 @@ private struct LyricLineRow: View {
                 Text(roman)
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundColor(.white.opacity(isActive || !isSyncedPayload ? 0.62 : 0.24))
+                    .multilineTextAlignment(alignment.textAlignment)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -396,6 +444,7 @@ private struct LyricLineRow: View {
                             ? accentPrimary.opacity(0.92)
                             : Color.white.opacity(0.32)
                     )
+                    .multilineTextAlignment(alignment.textAlignment)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -407,11 +456,14 @@ private struct LyricLineRow: View {
                             ? accentSecondary.opacity(0.82)
                             : Color.white.opacity(0.24)
                     )
+                    .multilineTextAlignment(alignment.textAlignment)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .scaleEffect(lineScale, anchor: .leading)
+        .padding(.leading, leadingPadding)
+        .padding(.trailing, trailingPadding)
+        .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+        .scaleEffect(lineScale, anchor: alignment.anchor)
         .animation(.spring(response: 0.36, dampingFraction: 0.82), value: isActive)
     }
 
@@ -433,7 +485,8 @@ private struct LyricLineRow: View {
                     unlitAlpha: 0.34,
                     litAlpha: 1.0,
                     accentColor: accentPrimary,
-                    isBackground: false
+                    isBackground: false,
+                    alignment: alignment
                 )
             }
         } else {
@@ -446,6 +499,7 @@ private struct LyricLineRow: View {
                 .font(.system(size: Self.mainFontSize, weight: .bold, design: .rounded))
                 .foregroundColor(.white.opacity(alpha))
                 .shadow(color: isActive ? accentPrimary.opacity(0.35) : .clear, radius: isActive ? 10 : 0)
+                .multilineTextAlignment(alignment.textAlignment)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -471,17 +525,19 @@ private struct LyricLineRow: View {
                         unlitAlpha: 0.30,
                         litAlpha: 0.78,
                         accentColor: accentSecondary,
-                        isBackground: true
+                        isBackground: true,
+                        alignment: alignment
                     )
                 }
             } else {
                 Text(line.displayBgText)
                     .font(.system(size: Self.bgFontSize, weight: .semibold, design: .rounded))
                     .foregroundColor(.white.opacity(isActive ? 0.76 : 0.70))
+                    .multilineTextAlignment(alignment.textAlignment)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .scaleEffect(revealScale, anchor: .leading)
+        .scaleEffect(revealScale, anchor: alignment.anchor)
         .opacity(revealOpacity)
         .animation(.spring(response: 0.38, dampingFraction: 0.84), value: isActive)
     }
@@ -509,6 +565,7 @@ private struct WordSyncedBlockView: View {
     let litAlpha: Double
     let accentColor: Color
     let isBackground: Bool
+    var alignment: LyricAlignment = .leading
 
     private static let minWordDurationMs = 100
 
@@ -551,7 +608,7 @@ private struct WordSyncedBlockView: View {
 
     var body: some View {
         let spaceWidth = fontSize * 0.26
-        WordFlowLayout(lineSpacing: isBackground ? 3 : 4) {
+        WordFlowLayout(alignment: alignment, lineSpacing: isBackground ? 3 : 4) {
             ForEach(clusters) { cluster in
                 HStack(spacing: 0) {
                     ForEach(cluster.tokens) { token in
@@ -666,14 +723,25 @@ private struct WordTrailingSpaceKey: LayoutValueKey {
 }
 
 private struct WordFlowLayout: Layout {
+    var alignment: LyricAlignment = .leading
     var lineSpacing: CGFloat = 4
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var currentX: CGFloat = 0
-        var currentY: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var usedWidth: CGFloat = 0
+    private struct FlowItem {
+        let subview: LayoutSubview
+        let size: CGSize
+        let trailingSpace: CGFloat
+    }
+
+    private struct FlowRow {
+        var items: [FlowItem] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [FlowRow] {
+        var rows: [FlowRow] = []
+        var current = FlowRow()
+        var pendingGap: CGFloat = 0
 
         for subview in subviews {
             let intrinsic = subview.sizeThatFits(.unspecified)
@@ -681,48 +749,60 @@ private struct WordFlowLayout: Layout {
                 ? subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
                 : intrinsic
 
-            if currentX > 0 && maxWidth.isFinite && currentX + size.width > maxWidth {
-                usedWidth = max(usedWidth, currentX)
-                currentX = 0
-                currentY += rowHeight + lineSpacing
-                rowHeight = 0
+            let neededGap = current.items.isEmpty ? 0 : pendingGap
+            if !current.items.isEmpty && maxWidth.isFinite && current.width + neededGap + size.width > maxWidth + 0.5 {
+                rows.append(current)
+                current = FlowRow()
+                pendingGap = 0
             }
 
-            rowHeight = max(rowHeight, size.height)
-            currentX += size.width
-            usedWidth = max(usedWidth, currentX)
-            currentX += subview[WordTrailingSpaceKey.self]
+            let gap = current.items.isEmpty ? 0 : pendingGap
+            current.items.append(FlowItem(subview: subview, size: size, trailingSpace: subview[WordTrailingSpaceKey.self]))
+            current.width += gap + size.width
+            current.height = max(current.height, size.height)
+            pendingGap = subview[WordTrailingSpaceKey.self]
         }
 
-        let finalWidth = maxWidth.isFinite ? maxWidth : usedWidth
-        return CGSize(width: finalWidth, height: currentY + rowHeight)
+        if !current.items.isEmpty {
+            rows.append(current)
+        }
+        return rows
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
+        let maxRowWidth = rows.map(\.width).max() ?? 0
+        let totalHeight = rows.reduce(CGFloat(0)) { $0 + $1.height }
+            + CGFloat(max(0, rows.count - 1)) * lineSpacing
+        let finalWidth = maxWidth.isFinite ? maxWidth : maxRowWidth
+        return CGSize(width: finalWidth, height: totalHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let maxWidth = bounds.width
-        var currentX = bounds.minX
+        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
         var currentY = bounds.minY
-        var rowHeight: CGFloat = 0
 
-        for subview in subviews {
-            let intrinsic = subview.sizeThatFits(.unspecified)
-            let size = intrinsic.width > maxWidth
-                ? subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
-                : intrinsic
-
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX + 0.5 {
+        for row in rows {
+            var currentX: CGFloat
+            switch alignment {
+            case .leading:
                 currentX = bounds.minX
-                currentY += rowHeight + lineSpacing
-                rowHeight = 0
+            case .center:
+                currentX = bounds.minX + max(0, (bounds.width - row.width) * 0.5)
+            case .trailing:
+                currentX = bounds.maxX - row.width
             }
 
-            subview.place(
-                at: CGPoint(x: currentX, y: currentY),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(size)
-            )
-            rowHeight = max(rowHeight, size.height)
-            currentX += size.width + subview[WordTrailingSpaceKey.self]
+            for item in row.items {
+                item.subview.place(
+                    at: CGPoint(x: currentX, y: currentY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(item.size)
+                )
+                currentX += item.size.width + item.trailingSpace
+            }
+            currentY += row.height + lineSpacing
         }
     }
 }

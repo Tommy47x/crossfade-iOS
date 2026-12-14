@@ -306,7 +306,7 @@ void test_ttml_nested_spans_and_bg_vocals()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(json, root, err));
-    CHECK(root["version"].as_int() == 5);
+    CHECK(root["version"].as_int() == 6);
     CHECK(root.boolean("synced"));
     CHECK(root["lines"].size() == 4);
     CHECK(root["lines"].at(0).boolean("is_background"));
@@ -402,11 +402,24 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         cf_free_string(ent_res);
     }
 
-    // Seed a clean v5 Unison entry with bg_text/bg_words; cf_lyrics must serve it from cache.
-    const std::string clean_v5 =
-        R"({"version":5,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
-    CHECK(core_cache::put("lyrics", "v5Clean1234:en", clean_v5));
-    char *clean_res = cf_lyrics("v5Clean1234", "en");
+    // Seed a corrupted cached entry containing raw "v1:" prefix; cf_lyrics must NOT serve it.
+    CHECK(core_cache::put(
+        "lyrics", "badAgent123:en",
+        R"({"version":5,"synced":true,"source":"SimpMusic","lines":[{"t":18.9,"text":"v1:XO"}]})"));
+    char *agent_res = cf_lyrics("badAgent123", "en");
+    CHECK(agent_res != nullptr);
+    if (agent_res)
+    {
+        const std::string payload(agent_res);
+        CHECK(payload.find("\"text\":\"v1:") == std::string::npos);
+        cf_free_string(agent_res);
+    }
+
+    // Seed a clean v6 Unison entry with bg_text/bg_words/agent; cf_lyrics must serve it from cache.
+    const std::string clean_v6 =
+        R"({"version":6,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","agent":"v1","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
+    CHECK(core_cache::put("lyrics", "v6Clean1234:en", clean_v6));
+    char *clean_res = cf_lyrics("v6Clean1234", "en");
     CHECK(clean_res != nullptr);
     if (clean_res)
     {
@@ -414,7 +427,8 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         std::string err;
         CHECK(jsonv::Value::parse(clean_res, env, err));
         CHECK(env.boolean("ok"));
-        CHECK(env["data"]["version"].as_int() == 5);
+        CHECK(env["data"]["version"].as_int() == 6);
+        CHECK(env["data"]["lines"].at(0).str("agent") == "v1");
         CHECK(env["data"]["lines"].at(0).str("bg_text") == "echo");
         CHECK(env["data"]["lines"].at(0)["bg_words"].size() == 1);
         cf_free_string(clean_res);
@@ -458,7 +472,7 @@ void test_ytm_string_cue_and_description_fallback()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(parsed, root, err));
-    CHECK(root["version"].as_int() == 5);
+    CHECK(root["version"].as_int() == 6);
     CHECK(root.boolean("synced"));
     CHECK(root.str("source") == "LyricFind");
     CHECK(root["lines"].size() == 2);
@@ -659,6 +673,175 @@ void test_html_entity_decoding_across_all_lyrics_paths()
     if (ttml_lines.size() == 1)
         CHECK(ttml_lines[0].text == "you'd \xE2\x80\x9Crun\xE2\x80\x9D <fast>");
 }
+void test_parenthesized_bg_vocals()
+{
+    const std::string lrc =
+        "[00:05.74] <00:05.74> Ooh <00:06.07> <00:06.25> (ooh) <00:06.50>\n"
+        "[00:07.05] (Swimmin' in my safe)\n"
+        "[00:11.47] (Tattoo on my face), (Swimmin' in my safe)\n"
+        "[00:15.00] To leave if you wanna leave (Better not)\n"
+        "[00:20.00] And I shouldn't cry, but I love it (I love it), star boy\n"
+        "[00:25.00] (Instrumental)\n"
+        "[00:30.00] Yeah we ride tonight (x2)\n"
+        "[00:35.00] (Guitar Solo)\n"
+        "[00:40.00] (\xE2\x99\xAA)\n";
+    const std::vector<native::LyricLine> lines = native::parse_rich_lrc(lrc);
+    CHECK(lines.size() == 9);
+    if (lines.size() != 9)
+        return;
+
+    // Word-timed trailing (ooh).
+    CHECK(!lines[0].is_background);
+    CHECK(lines[0].text == "Ooh");
+    CHECK(lines[0].bg_text == "ooh");
+    CHECK(lines[0].words.size() == 1);
+    CHECK(lines[0].bg_words.size() == 1);
+    if (lines[0].words.size() == 1 && lines[0].bg_words.size() == 1)
+    {
+        CHECK(lines[0].words[0].text == "Ooh");
+        CHECK(lines[0].words[0].start_ms == 5740);
+        CHECK(lines[0].words[0].end_ms == 6070);
+        CHECK(lines[0].bg_words[0].text == "ooh");
+        CHECK(lines[0].bg_words[0].start_ms == 6250);
+        CHECK(lines[0].bg_words[0].end_ms == 6500);
+    }
+
+    // Standalone single & multi paren lines keep text non-empty + is_background = true.
+    CHECK(lines[1].is_background);
+    CHECK(lines[1].text == "Swimmin' in my safe");
+    CHECK(lines[1].bg_text.empty());
+
+    CHECK(lines[2].is_background);
+    CHECK(lines[2].text == "Tattoo on my face, Swimmin' in my safe");
+    CHECK(lines[2].bg_text.empty());
+
+    // Line-level trailing echo.
+    CHECK(!lines[3].is_background);
+    CHECK(lines[3].text == "To leave if you wanna leave");
+    CHECK(lines[3].bg_text == "Better not");
+
+    // Mid-line paren followed by main text stays untouched.
+    CHECK(!lines[4].is_background);
+    CHECK(lines[4].text == "And I shouldn't cry, but I love it (I love it), star boy");
+    CHECK(lines[4].bg_text.empty());
+
+    // Non-vocal / structural parens stay untouched.
+    CHECK(!lines[5].is_background);
+    CHECK(lines[5].text == "(Instrumental)");
+    CHECK(lines[6].bg_text.empty());
+    CHECK(lines[6].text == "Yeah we ride tonight (x2)");
+    CHECK(!lines[7].is_background);
+    CHECK(lines[7].text == "(Guitar Solo)");
+    CHECK(!lines[8].is_background);
+
+    // LRCLIB YAML word-level trailing paren split.
+    const std::string yaml =
+        "version: '1.0'\n"
+        "metadata:\n"
+        "  instrumental: false\n"
+        "  language: en\n"
+        "lines:\n"
+        "- text: 'But, baby (Yeah)'\n"
+        "  start_ms: 1000\n"
+        "  end_ms: 4000\n"
+        "  words:\n"
+        "  - text: 'But, '\n"
+        "    start_ms: 1000\n"
+        "  - text: 'baby '\n"
+        "    start_ms: 1800\n"
+        "  - text: '(Yeah)'\n"
+        "    start_ms: 2800\n";
+    std::string lang;
+    bool inst = false;
+    const std::vector<native::LyricLine> ylines = native::parse_lrclib_yaml(yaml, lang, inst);
+    CHECK(ylines.size() == 1);
+    if (ylines.size() == 1)
+    {
+        CHECK(ylines[0].text == "But, baby");
+        CHECK(ylines[0].bg_text == "Yeah");
+        CHECK(ylines[0].words.size() == 2);
+        CHECK(ylines[0].bg_words.size() == 1);
+        if (ylines[0].words.size() == 2 && ylines[0].bg_words.size() == 1)
+        {
+            CHECK(ylines[0].words[1].text == "baby");
+            CHECK(ylines[0].bg_words[0].text == "Yeah");
+            CHECK(ylines[0].bg_words[0].start_ms == 2800);
+        }
+    }
+}
+
+void test_duet_agents_ttml_and_lrc()
+{
+    const std::string ttml = R"(
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+  <head>
+    <metadata>
+      <ttm:agent xml:id="v1" type="person"/>
+      <ttm:agent xml:id="singerB" type="person"/>
+      <ttm:agent xml:id="v3" type="group"/>
+      <ttm:agent xml:id="v2000" type="other"/>
+    </metadata>
+  </head>
+  <body>
+    <div ttm:agent="v1">
+      <p begin="1s" end="3s"><span begin="1s" end="3s">Lead part</span></p>
+      <p begin="3s" end="5s" ttm:agent="singerB"><span begin="3s" end="5s">Guest part</span></p>
+    </div>
+    <div ttm:agent="v3">
+      <p begin="5s" end="7s"><span begin="5s" end="7s">Together</span></p>
+      <p begin="7s" end="9s" ttm:agent="v2000"><span begin="7s" end="9s">Other voice</span></p>
+    </div>
+  </body>
+</tt>
+)";
+    const std::vector<native::LyricLine> tlines = native::parse_ttml(ttml);
+    CHECK(tlines.size() == 4);
+    if (tlines.size() == 4)
+    {
+        CHECK(tlines[0].agent == "v1");
+        CHECK(tlines[1].agent == "v2");
+        CHECK(tlines[2].agent == "v1000");
+        CHECK(tlines[3].agent == "v2000");
+    }
+
+    const std::string json =
+        native::serialize_lyrics_json(tlines, "Unison", "en", "not_needed", "en");
+    jsonv::Value root;
+    std::string err;
+    CHECK(jsonv::Value::parse(json, root, err));
+    CHECK(root["version"].as_int() == 6);
+    CHECK(root["lines"].at(0).str("agent") == "v1");
+    CHECK(root["lines"].at(1).str("agent") == "v2");
+    CHECK(root["lines"].at(2).str("agent") == "v1000");
+    CHECK(root["lines"].at(3).str("agent") == "v2000");
+
+    // SimpMusic richSyncLyrics v1:/v2: and [v2] prefixes.
+    const std::string simp_duet =
+        "[00:18.900]v1:<00:18.900>X<00:19.966>O <00:24.375>\n"
+        "[00:33.906]v2:<00:33.906>Ever <00:34.232>since <00:35.000>\n"
+        "[00:40.000][v2] Plain duet (echo)\n";
+    const std::vector<native::LyricLine> slines = native::parse_rich_lrc(simp_duet);
+    CHECK(slines.size() == 3);
+    if (slines.size() == 3)
+    {
+        CHECK(slines[0].agent == "v1");
+        CHECK(slines[0].text == "XO");
+        CHECK(slines[0].words.size() == 2);
+        if (slines[0].words.size() == 2)
+        {
+            CHECK(slines[0].words[0].text == "X");
+            CHECK(slines[0].words[1].text == "O");
+        }
+
+        CHECK(slines[1].agent == "v2");
+        CHECK(slines[1].text == "Ever since");
+        CHECK(slines[1].words.size() == 2);
+
+        CHECK(slines[2].agent == "v2");
+        CHECK(slines[2].text == "Plain duet");
+        CHECK(slines[2].bg_text == "echo");
+    }
+}
 } // namespace
 
 int main()
@@ -675,6 +858,8 @@ int main()
     test_lrclib_yaml_word_sync();
     test_simpmusic_rich_lrc_spacing();
     test_html_entity_decoding_across_all_lyrics_paths();
+    test_parenthesized_bg_vocals();
+    test_duet_agents_ttml_and_lrc();
 
     if (g_failures == 0)
     {

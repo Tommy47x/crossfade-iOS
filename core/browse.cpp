@@ -2225,6 +2225,369 @@ bool has_any_sync(const std::vector<LyricLine> &lines)
 
 std::string xml_unescape(const std::string &text);
 
+bool strip_agent_prefix(std::string &text, std::string &out_agent)
+{
+    std::size_t i = 0;
+    while (i < text.size() && std::isspace((unsigned char)text[i]))
+        ++i;
+    if (i >= text.size())
+        return false;
+
+    // Match "[v1]" / "[v2:]" (case-insensitive).
+    if (text[i] == '[' && i + 3 < text.size() &&
+        (text[i + 1] == 'v' || text[i + 1] == 'V'))
+    {
+        std::size_t j = i + 2;
+        while (j < text.size() && std::isdigit((unsigned char)text[j]))
+            ++j;
+        const std::size_t dlen = j - (i + 2);
+        if (dlen >= 1 && dlen <= 4)
+        {
+            if (j < text.size() && text[j] == ':')
+                ++j;
+            if (j < text.size() && text[j] == ']')
+            {
+                const std::string digits = text.substr(i + 2, dlen);
+                if (std::atoi(digits.c_str()) > 0)
+                {
+                    if (out_agent.empty())
+                        out_agent = "v" + digits;
+                    std::size_t after = j + 1;
+                    while (after < text.size() && text[after] == ' ')
+                        ++after;
+                    text.erase(0, after);
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Match "v1:" / "v2 :" (case-insensitive).
+    if ((text[i] == 'v' || text[i] == 'V') && i + 2 < text.size() &&
+        std::isdigit((unsigned char)text[i + 1]))
+    {
+        std::size_t j = i + 1;
+        while (j < text.size() && std::isdigit((unsigned char)text[j]))
+            ++j;
+        const std::size_t dlen = j - (i + 1);
+        std::size_t k = j;
+        while (k < text.size() && text[k] == ' ')
+            ++k;
+        if (dlen >= 1 && dlen <= 4 && k < text.size() && text[k] == ':')
+        {
+            const std::string digits = text.substr(i + 1, dlen);
+            if (std::atoi(digits.c_str()) > 0)
+            {
+                if (out_agent.empty())
+                    out_agent = "v" + digits;
+                std::size_t after = k + 1;
+                while (after < text.size() && text[after] == ' ')
+                    ++after;
+                text.erase(0, after);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool lyric_text_meaningful(const std::string &text);
+
+bool is_non_vocal_paren(const std::string &inner)
+{
+    const std::string trimmed = trim(inner);
+    if (trimmed.empty() || !lyric_text_meaningful(trimmed))
+        return true;
+    const std::string low = ascii_lower(trimmed);
+    auto all_digits = [](const std::string &s) {
+        return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) {
+            return std::isdigit(c);
+        });
+    };
+    if ((low[0] == 'x' && all_digits(low.substr(1))) ||
+        (low.back() == 'x' && all_digits(low.substr(0, low.size() - 1))))
+        return true;
+    if (low == "repeat" || low.rfind("repeat ", 0) == 0 || low.rfind("repeat:", 0) == 0)
+        return true;
+
+    static const char *kExact[] = {
+        "instrumental", "intro", "outro", "verse", "chorus",
+        "pre-chorus", "pre chorus", "post-chorus", "post chorus",
+        "bridge", "hook", "interlude", "solo", "break", "breakdown",
+        "spoken", "ad-lib", "ad lib", "adlib", "ad-libs", "ad libs",
+        "vocalizing", "humming", "laughter", "laughing", "applause",
+        "cheering", "music", "pause", "fade out", "fade in", "drop",
+        "beat drop"};
+    for (const char *tag : kExact)
+        if (low == tag)
+            return true;
+
+    if (low.rfind("verse ", 0) == 0 || low.rfind("chorus ", 0) == 0 ||
+        low.rfind("instrumental ", 0) == 0 || low.rfind("spoken ", 0) == 0 ||
+        (low.size() > 5 && low.compare(low.size() - 5, 5, " solo") == 0))
+        return true;
+    return false;
+}
+
+std::size_t find_matching_close_paren(const std::string &s, std::size_t open)
+{
+    int depth = 0;
+    for (std::size_t i = open; i < s.size(); ++i)
+    {
+        if (s[i] == '(')
+            ++depth;
+        else if (s[i] == ')')
+        {
+            --depth;
+            if (depth == 0)
+                return i;
+        }
+    }
+    return std::string::npos;
+}
+
+std::size_t find_matching_open_paren(const std::string &s, std::size_t close)
+{
+    int depth = 0;
+    for (std::size_t i = close + 1; i > 0; --i)
+    {
+        const std::size_t idx = i - 1;
+        if (s[idx] == ')')
+            ++depth;
+        else if (s[idx] == '(')
+        {
+            --depth;
+            if (depth == 0)
+                return idx;
+        }
+    }
+    return std::string::npos;
+}
+
+void clean_paren_tokens(std::vector<LyricWord> &words)
+{
+    std::vector<LyricWord> out;
+    out.reserve(words.size());
+    for (LyricWord &w : words)
+    {
+        const bool had_trail = !w.text.empty() && w.text.back() == ' ';
+        std::string t;
+        t.reserve(w.text.size());
+        for (char c : w.text)
+            if (c != '(' && c != ')')
+                t += c;
+        t = trim(t);
+        if (t.empty())
+            continue;
+        if (t == "," || t == ";")
+        {
+            if (!out.empty())
+            {
+                while (!out.back().text.empty() && out.back().text.back() == ' ')
+                    out.back().text.pop_back();
+                out.back().text += t;
+                if (had_trail)
+                    out.back().text += ' ';
+            }
+            continue;
+        }
+        if (had_trail && t.back() != ' ')
+            t += ' ';
+        w.text = std::move(t);
+        out.push_back(std::move(w));
+    }
+    while (!out.empty() && !out.back().text.empty() && out.back().text.back() == ' ')
+        out.back().text.pop_back();
+    words = std::move(out);
+}
+
+void split_parenthesized_bg(std::vector<LyricLine> &lines)
+{
+    for (LyricLine &line : lines)
+    {
+        if (line.is_background || !line.bg_text.empty() || !line.bg_words.empty())
+            continue;
+        const std::string trimmed = trim(line.text);
+        if (trimmed.empty() || trimmed.find('(') == std::string::npos)
+            continue;
+
+        // 1. Standalone full-line parenthesized vocal(s): "(A)" or "(A), (B)".
+        {
+            std::vector<std::string> groups;
+            bool standalone = true;
+            bool any_vocal = false;
+            bool any_non_vocal = false;
+            std::size_t i = 0;
+            while (i < trimmed.size())
+            {
+                while (i < trimmed.size() &&
+                       (std::isspace((unsigned char)trimmed[i]) ||
+                        trimmed[i] == ',' || trimmed[i] == ';'))
+                    ++i;
+                if (i >= trimmed.size())
+                    break;
+                if (trimmed[i] != '(')
+                {
+                    standalone = false;
+                    break;
+                }
+                const std::size_t close = find_matching_close_paren(trimmed, i);
+                if (close == std::string::npos)
+                {
+                    standalone = false;
+                    break;
+                }
+                const std::string inner = trim(trimmed.substr(i + 1, close - i - 1));
+                if (is_non_vocal_paren(inner))
+                    any_non_vocal = true;
+                else if (!inner.empty())
+                {
+                    any_vocal = true;
+                    groups.push_back(inner);
+                }
+                i = close + 1;
+            }
+            if (standalone && any_vocal && !any_non_vocal)
+            {
+                std::string joined;
+                for (std::size_t g = 0; g < groups.size(); ++g)
+                {
+                    if (g)
+                        joined += ", ";
+                    joined += groups[g];
+                }
+                line.is_background = true;
+                line.text = std::move(joined);
+                if (!line.words.empty())
+                    clean_paren_tokens(line.words);
+                continue;
+            }
+        }
+
+        // 2. Trailing parenthesized vocal group(s): "Main (bg)" or "Main (bg1), (bg2)".
+        auto find_trailing_split = [&](const std::string &src,
+                                       std::vector<std::string> &rev_groups,
+                                       std::vector<bool> &rev_had_comma,
+                                       std::size_t &cut_pos) -> bool {
+            rev_groups.clear();
+            rev_had_comma.clear();
+            std::size_t pos = src.size();
+            while (pos > 0 && std::isspace((unsigned char)src[pos - 1]))
+                --pos;
+            cut_pos = pos;
+            while (pos > 0 && src[pos - 1] == ')')
+            {
+                const std::size_t close = pos - 1;
+                const std::size_t open = find_matching_open_paren(src, close);
+                if (open == std::string::npos)
+                    break;
+                const std::string inner = trim(src.substr(open + 1, close - open - 1));
+                if (is_non_vocal_paren(inner))
+                    break;
+                bool comma_sep = false;
+                std::size_t prev = open;
+                while (prev > 0 && std::isspace((unsigned char)src[prev - 1]))
+                    --prev;
+                if (prev > 0 && src[prev - 1] == ',')
+                {
+                    comma_sep = true;
+                    --prev;
+                    while (prev > 0 && std::isspace((unsigned char)src[prev - 1]))
+                        --prev;
+                }
+                rev_groups.push_back(inner);
+                rev_had_comma.push_back(comma_sep);
+                cut_pos = open;
+                if (prev > 0 && src[prev - 1] == ')')
+                {
+                    pos = prev;
+                    continue;
+                }
+                break;
+            }
+            if (rev_groups.empty())
+                return false;
+            std::string main_check = trim(src.substr(0, cut_pos));
+            if (!main_check.empty() && main_check.back() == ',')
+                main_check = trim(main_check.substr(0, main_check.size() - 1));
+            return !main_check.empty();
+        };
+
+        std::vector<std::string> rev_groups;
+        std::vector<bool> rev_had_comma;
+        std::size_t cut_pos = 0;
+        if (!find_trailing_split(trimmed, rev_groups, rev_had_comma, cut_pos))
+            continue;
+
+        std::string main_part = trim(trimmed.substr(0, cut_pos));
+        if (!main_part.empty() && main_part.back() == ',')
+            main_part = trim(main_part.substr(0, main_part.size() - 1));
+
+        std::string bg_joined;
+        for (std::size_t idx = rev_groups.size(); idx > 0; --idx)
+        {
+            const std::size_t k = idx - 1;
+            if (!bg_joined.empty())
+                bg_joined += rev_had_comma[k] ? ", " : " ";
+            bg_joined += rev_groups[k];
+        }
+
+        if (!line.words.empty())
+        {
+            std::string joined_words;
+            for (const LyricWord &w : line.words)
+                joined_words += w.text;
+            std::vector<std::string> w_groups;
+            std::vector<bool> w_comma;
+            std::size_t w_cut = 0;
+            if (find_trailing_split(joined_words, w_groups, w_comma, w_cut))
+            {
+                std::vector<LyricWord> main_words;
+                std::vector<LyricWord> bg_words;
+                std::size_t offset = 0;
+                for (const LyricWord &w : line.words)
+                {
+                    const std::size_t w_start = offset;
+                    const std::size_t w_end = offset + w.text.size();
+                    offset = w_end;
+                    if (w_end <= w_cut)
+                    {
+                        main_words.push_back(w);
+                    }
+                    else if (w_start >= w_cut)
+                    {
+                        bg_words.push_back(w);
+                    }
+                    else
+                    {
+                        const std::size_t local = w_cut - w_start;
+                        const std::string left = trim(w.text.substr(0, local));
+                        const std::string right = w.text.substr(local);
+                        if (!left.empty())
+                            main_words.push_back({w.start_ms, w.end_ms, left});
+                        if (!trim(right).empty())
+                            bg_words.push_back({w.start_ms, w.end_ms, right});
+                    }
+                }
+                while (!main_words.empty() && !main_words.back().text.empty() &&
+                       (main_words.back().text.back() == ' ' ||
+                        main_words.back().text.back() == ','))
+                    main_words.back().text.pop_back();
+                if (!main_words.empty() && main_words.back().text.empty())
+                    main_words.pop_back();
+                clean_paren_tokens(bg_words);
+                if (!main_words.empty() && !bg_words.empty())
+                {
+                    line.words = std::move(main_words);
+                    line.bg_words = std::move(bg_words);
+                }
+            }
+        }
+        line.text = std::move(main_part);
+        line.bg_text = std::move(bg_joined);
+    }
+}
+
 std::vector<LyricLine> parse_plain_or_lrc_lines(const std::string &text)
 {
     std::vector<LyricLine> lines = parse_rich_lrc(text);
@@ -2241,14 +2604,19 @@ std::vector<LyricLine> parse_plain_or_lrc_lines(const std::string &text)
         if (e == std::string::npos)
             e = text.size();
         std::string line_text = trim(xml_unescape(text.substr(p, e - p)));
+        std::string agent;
+        strip_agent_prefix(line_text, agent);
+        line_text = trim(line_text);
         if (!line_text.empty())
         {
             LyricLine l;
             l.text = std::move(line_text);
+            l.agent = std::move(agent);
             lines.push_back(std::move(l));
         }
         p = e + 1;
     }
+    split_parenthesized_bg(lines);
     return lines;
 }
 
@@ -2307,14 +2675,18 @@ bool parse_ytm_lyrics_lines(const std::string &body,
         for (std::size_t i = 0; i < timed->size(); ++i)
         {
             const jsonv::Value &item = timed->at(i);
-            const std::string text = trim(xml_unescape(item.str("lyricLine")));
+            std::string text = trim(xml_unescape(item.str("lyricLine")));
+            std::string agent;
+            strip_agent_prefix(text, agent);
+            text = trim(text);
             if (text.empty())
                 continue;
             const jsonv::Value &cue = item["cueRange"];
             LyricLine line;
             line.start_ms = (int)json_ms(cue["startTimeMilliseconds"]);
             line.end_ms = (int)json_ms(cue["endTimeMilliseconds"]);
-            line.text = text;
+            line.text = std::move(text);
+            line.agent = std::move(agent);
             out_lines.push_back(std::move(line));
         }
         if (!out_lines.empty())
@@ -2328,6 +2700,7 @@ bool parse_ytm_lyrics_lines(const std::string &body,
             for (std::size_t i = 0; i + 1 < out_lines.size(); ++i)
                 if (out_lines[i].end_ms <= out_lines[i].start_ms)
                     out_lines[i].end_ms = out_lines[i + 1].start_ms;
+            split_parenthesized_bg(out_lines);
             return true;
         }
     }
@@ -3730,7 +4103,7 @@ std::string finalize_lyrics_lines(std::vector<LyricLine> &lines,
             translation_state = applied ? "done" : "not_needed";
     }
     return serialize_lyrics_json(lines, source, language, translation_state,
-                                 skip_translate ? std::string() : target, 5);
+                                 skip_translate ? std::string() : target, 6);
 }
 
 bool parse_unison_reply(const std::string &body, LyricMatch &out)
@@ -3820,10 +4193,12 @@ std::vector<LyricLine> parse_ttml(const std::string &xml)
     std::vector<LyricLine> out;
     std::size_t pos = 0;
     std::size_t xml_end = xml.size();
+    std::size_t head_end = xml.size();
     const std::size_t body_open = xml.find("<body");
     if (body_open != std::string::npos && body_open + 5 < xml.size() &&
         is_tag_boundary(xml[body_open + 5]))
     {
+        head_end = body_open;
         const std::size_t bte = find_tag_end(xml, body_open, xml.size());
         if (bte != std::string::npos)
         {
@@ -3834,28 +4209,140 @@ std::vector<LyricLine> parse_ttml(const std::string &xml)
         }
     }
 
+    // Parse <ttm:agent xml:id="..." type="person|group|other"/> declarations.
+    std::vector<std::pair<std::string, std::string>> agent_map;
+    {
+        int person_idx = 0;
+        auto is_v_digits = [](const std::string &s) {
+            return s.size() >= 2 && (s[0] == 'v' || s[0] == 'V') &&
+                   std::all_of(s.begin() + 1, s.end(), [](unsigned char c) {
+                       return std::isdigit(c);
+                   });
+        };
+        std::size_t ap = 0;
+        while (ap < head_end)
+        {
+            const std::size_t lt = xml.find('<', ap);
+            if (lt == std::string::npos || lt >= head_end)
+                break;
+            if (xml.compare(lt, 4, "<!--") == 0)
+            {
+                const std::size_t cend = xml.find("-->", lt + 4);
+                if (cend == std::string::npos || cend >= head_end)
+                    break;
+                ap = cend + 3;
+                continue;
+            }
+            const bool is_ttm_agent =
+                xml.compare(lt, 10, "<ttm:agent") == 0 && lt + 10 < head_end &&
+                is_tag_boundary(xml[lt + 10]);
+            const bool is_bare_agent =
+                xml.compare(lt, 6, "<agent") == 0 && lt + 6 < head_end &&
+                is_tag_boundary(xml[lt + 6]);
+            const std::size_t te = find_tag_end(xml, lt, head_end);
+            if (te == std::string::npos)
+                break;
+            if (is_ttm_agent || is_bare_agent)
+            {
+                const std::string atag = xml.substr(lt, te - lt + 1);
+                std::string id = attr_value(atag, "xml:id");
+                if (id.empty())
+                    id = attr_value(atag, "id");
+                const std::string type = ascii_lower(attr_value(atag, "type"));
+                if (!id.empty())
+                {
+                    std::string mapped;
+                    if (type == "group")
+                        mapped = "v1000";
+                    else if (type == "other")
+                        mapped = "v2000";
+                    else if (is_v_digits(id))
+                    {
+                        mapped = "v" + id.substr(1);
+                        person_idx = std::max(person_idx, std::atoi(id.substr(1).c_str()));
+                    }
+                    else
+                    {
+                        mapped = "v" + std::to_string(++person_idx);
+                    }
+                    agent_map.emplace_back(id, mapped);
+                }
+            }
+            ap = te + 1;
+        }
+    }
+
+    auto resolve_agent = [&](const std::string &raw) -> std::string {
+        const std::string trimmed = util::trim(raw);
+        if (trimmed.empty())
+            return {};
+        for (const auto &kv : agent_map)
+            if (kv.first == trimmed)
+                return kv.second;
+        return trimmed;
+    };
+    auto ttml_agent_attr = [](const std::string &tag) -> std::string {
+        for (const char *attr : {"ttm:agent", "itunes:agent", "agent"})
+        {
+            const std::string val = attr_value(tag, attr);
+            if (!val.empty())
+                return val;
+        }
+        return {};
+    };
+
+    std::vector<std::string> div_agents;
     while (pos < xml_end)
     {
-        const std::size_t p = xml.find("<p", pos);
-        if (p == std::string::npos || p >= xml_end)
+        const std::size_t lt = xml.find('<', pos);
+        if (lt == std::string::npos || lt >= xml_end)
             break;
-        // Skip comments if encountered before <p>.
-        const std::size_t cmt = xml.find("<!--", pos);
-        if (cmt != std::string::npos && cmt < p)
+        if (xml.compare(lt, 4, "<!--") == 0)
         {
-            const std::size_t cend = xml.find("-->", cmt + 4);
+            const std::size_t cend = xml.find("-->", lt + 4);
             if (cend == std::string::npos || cend >= xml_end)
                 break;
             pos = cend + 3;
             continue;
         }
-        // Do not mistake <parameter> or <person> for a lyric paragraph.
-        if (p + 2 >= xml_end || !is_tag_boundary(xml[p + 2]))
+        if (xml.compare(lt, 4, "<div") == 0 && lt + 4 < xml_end &&
+            is_tag_boundary(xml[lt + 4]))
         {
-            pos = p + 2;
+            const std::size_t te = find_tag_end(xml, lt, xml_end);
+            if (te == std::string::npos)
+                break;
+            if (te > lt && xml[te - 1] != '/')
+            {
+                const std::string dtag = xml.substr(lt, te - lt + 1);
+                std::string da = resolve_agent(ttml_agent_attr(dtag));
+                if (da.empty() && !div_agents.empty())
+                    da = div_agents.back();
+                div_agents.push_back(std::move(da));
+            }
+            pos = te + 1;
             continue;
         }
-        const std::size_t tag_end = find_tag_end(xml, p, xml_end);
+        if (xml.compare(lt, 5, "</div") == 0 && lt + 5 < xml_end &&
+            (std::isspace((unsigned char)xml[lt + 5]) || xml[lt + 5] == '>'))
+        {
+            const std::size_t te = find_tag_end(xml, lt, xml_end);
+            if (te == std::string::npos)
+                break;
+            if (!div_agents.empty())
+                div_agents.pop_back();
+            pos = te + 1;
+            continue;
+        }
+        if (xml.compare(lt, 2, "<p") != 0 || lt + 2 >= xml_end ||
+            !is_tag_boundary(xml[lt + 2]))
+        {
+            const std::size_t te = find_tag_end(xml, lt, xml_end);
+            if (te == std::string::npos)
+                break;
+            pos = te + 1;
+            continue;
+        }
+        const std::size_t tag_end = find_tag_end(xml, lt, xml_end);
         if (tag_end == std::string::npos)
             break;
         if (xml[tag_end - 1] == '/')
@@ -3863,7 +4350,7 @@ std::vector<LyricLine> parse_ttml(const std::string &xml)
             pos = tag_end + 1;
             continue;
         }
-        const std::string tag = xml.substr(p, tag_end - p + 1);
+        const std::string tag = xml.substr(lt, tag_end - lt + 1);
         const std::size_t close = xml.find("</p>", tag_end + 1);
         if (close == std::string::npos || close > xml_end)
             break;
@@ -3878,6 +4365,9 @@ std::vector<LyricLine> parse_ttml(const std::string &xml)
         LyricLine line;
         line.start_ms = ttml_time_ms(attr_value(tag, "begin"));
         line.end_ms = ttml_time_ms(attr_value(tag, "end"));
+        line.agent = resolve_agent(ttml_agent_attr(tag));
+        if (line.agent.empty() && !div_agents.empty())
+            line.agent = div_agents.back();
         const bool p_is_bg = (p_role == "x-bg");
 
         std::string main_text;
@@ -3971,6 +4461,7 @@ std::vector<LyricLine> parse_ttml(const std::string &xml)
         fill_word_end_times(out[i].words, out[i].end_ms);
         fill_word_end_times(out[i].bg_words, out[i].end_ms);
     }
+    split_parenthesized_bg(out);
     return out;
 }
 
@@ -4001,10 +4492,11 @@ std::vector<LyricLine> parse_rich_lrc(const std::string &lrc)
         const int minutes = std::atoi(tag.substr(0, colon).c_str());
         const std::string rest = tag.substr(colon + 1);
         const int start = minutes * 60000 + (int)(std::atof(rest.c_str()) * 1000.0 + 0.5);
-        const std::string text = raw.substr(close + 1);
+        std::string text = raw.substr(close + 1);
 
         LyricLine line;
         line.start_ms = start;
+        strip_agent_prefix(text, line.agent);
 
         const std::size_t first_lt = text.find('<');
         if (first_lt != std::string::npos && first_lt > 0)
@@ -4074,9 +4566,16 @@ std::vector<LyricLine> parse_rich_lrc(const std::string &lrc)
         if (line.words.empty())
         {
             line.text = util::trim(xml_unescape(text));
+            strip_agent_prefix(line.text, line.agent);
         }
         else
         {
+            if (line.agent.empty() && !line.words.empty() &&
+                strip_agent_prefix(line.words[0].text, line.agent))
+            {
+                if (util::trim(line.words[0].text).empty())
+                    line.words.erase(line.words.begin());
+            }
             for (const LyricWord &w : line.words)
                 line.text += w.text;
             line.text = util::trim(line.text);
@@ -4113,6 +4612,7 @@ std::vector<LyricLine> parse_rich_lrc(const std::string &lrc)
             }
         }
     }
+    split_parenthesized_bg(out);
     return out;
 }
 
@@ -4161,6 +4661,8 @@ std::string serialize_lyrics_json(const std::vector<LyricLine> &lines,
         out += ",\"text\":\"" + util::escape(l.text) + "\"";
         if (l.is_background)
             out += ",\"is_background\":true";
+        if (!l.agent.empty())
+            out += ",\"agent\":\"" + util::escape(l.agent) + "\"";
         if (!l.bg_text.empty())
             out += ",\"bg_text\":\"" + util::escape(l.bg_text) + "\"";
         if (!l.translation.empty())
@@ -4501,6 +5003,12 @@ std::vector<LyricLine> parse_lrclib_yaml(const std::string &yaml,
     cleaned.reserve(out.size());
     for (LyricLine &l : out)
     {
+        strip_agent_prefix(l.text, l.agent);
+        if (!l.words.empty() && strip_agent_prefix(l.words[0].text, l.agent))
+        {
+            if (util::trim(l.words[0].text).empty())
+                l.words.erase(l.words.begin());
+        }
         if (l.text.empty() && !l.words.empty())
         {
             for (const LyricWord &w : l.words)
@@ -4534,6 +5042,7 @@ std::vector<LyricLine> parse_lrclib_yaml(const std::string &yaml,
             }
         }
     }
+    split_parenthesized_bg(cleaned);
     return cleaned;
 }
 
@@ -4544,7 +5053,7 @@ std::string parse_ytm_lyrics_json(const std::string &ytm_response_json)
     bool synced = false;
     if (!parse_ytm_lyrics_lines(ytm_response_json, lines, source, synced))
         return {};
-    return serialize_lyrics_json(lines, source, "", "not_needed", "", 5);
+    return serialize_lyrics_json(lines, source, "", "not_needed", "", 6);
 }
 
 bool lyrics(const std::string &video_id, const std::string &target_lang,

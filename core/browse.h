@@ -53,6 +53,7 @@ struct LyricLine
     std::string bg_text;
     std::vector<LyricWord> bg_words;
     bool is_background = false;
+    std::string agent;
     std::string translation;
     std::string bg_translation;
     std::string romanization;
@@ -71,7 +72,7 @@ std::string serialize_lyrics_json(const std::vector<LyricLine> &lines,
                                   const std::string &language,
                                   const std::string &translation_state,
                                   const std::string &translation_lang,
-                                  int version = 5);
+                                  int version = 6);
 // Song "About" data: description, view count, publish date and category from
 // the same player/microformat response as the meta lookup.
 bool song_about(const std::string &video_id, std::string &json, std::string &error);

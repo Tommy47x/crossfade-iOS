@@ -327,7 +327,9 @@ char *cf_lyrics(const char *video_id, const char *target_lang)
             return true;
         static const char *kEntities[] = {
             "&#", "&apos;", "&quot;", "&amp;", "&lt;", "&gt;", "&nbsp;",
-            "&rsquo;", "&lsquo;", "&rdquo;", "&ldquo;", "&mdash;", "&ndash;", "&hellip;"};
+            "&rsquo;", "&lsquo;", "&rdquo;", "&ldquo;", "&mdash;", "&ndash;", "&hellip;",
+            "\"text\":\"v1:", "\"text\":\"v2:", "\"text\":\"v3:",
+            "\"text\":\"V1:", "\"text\":\"V2:", "\"text\":\"[v1]", "\"text\":\"[v2]"};
         for (const char *ent : kEntities)
             if (payload.find(ent) != std::string::npos)
                 return true;
@@ -336,10 +338,12 @@ char *cf_lyrics(const char *video_id, const char *target_lang)
     auto is_stale_cache = [&](const std::string &payload) {
         if (has_corrupt_markup_or_entities(payload))
             return true;
-        // Re-fetch pre-v5 cached lyrics so HTML/XML entity decoding & providers apply.
+        // Re-fetch pre-v6 cached lyrics so duet agent alignment & parenthesized
+        // background vocal splitting apply.
         if (payload.find("\"version\":2") != std::string::npos ||
             payload.find("\"version\":3") != std::string::npos ||
-            payload.find("\"version\":4") != std::string::npos)
+            payload.find("\"version\":4") != std::string::npos ||
+            payload.find("\"version\":5") != std::string::npos)
             return true;
         return false;
     };

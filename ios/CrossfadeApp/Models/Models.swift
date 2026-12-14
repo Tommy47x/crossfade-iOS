@@ -423,6 +423,44 @@ struct LyricWord: Codable, Equatable {
     let text: String
 }
 
+enum LyricAlignment: Equatable {
+    case leading
+    case center
+    case trailing
+
+    var horizontal: HorizontalAlignment {
+        switch self {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    var frameAlignment: Alignment {
+        switch self {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    var textAlignment: TextAlignment {
+        switch self {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    var anchor: UnitPoint {
+        switch self {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+}
+
 struct LyricLine: Identifiable, Codable, Equatable {
     let index: Int
     let t: Double
@@ -435,11 +473,12 @@ struct LyricLine: Identifiable, Codable, Equatable {
     let bgText: String?
     let bgWords: [LyricWord]?
     let isBackground: Bool
+    let agent: String?
 
     var id: Int { index }
 
     enum CodingKeys: String, CodingKey {
-        case index, t, end, text, translation, roman, words
+        case index, t, end, text, translation, roman, words, agent
         case bgTranslation = "bg_translation"
         case bgText = "bg_text"
         case bgWords = "bg_words"
@@ -561,9 +600,10 @@ struct RawLyricLineDTO: Codable {
     let bgText: String?
     let bgWords: [LyricWord]?
     let isBackground: Bool?
+    let agent: String?
 
     enum CodingKeys: String, CodingKey {
-        case t, end, text, translation, roman, words
+        case t, end, text, translation, roman, words, agent
         case bgTranslation = "bg_translation"
         case bgText = "bg_text"
         case bgWords = "bg_words"
@@ -603,6 +643,7 @@ struct LyricsPayload: Codable, Equatable {
             let hasWords = !(dto.words ?? []).isEmpty || !(dto.bgWords ?? []).isEmpty
             guard !txt.isEmpty || !bgTxt.isEmpty || hasWords else { return nil }
             let isBg = dto.isBackground ?? false
+            let rawAgent = dto.agent?.trimmingCharacters(in: .whitespacesAndNewlines)
             return LyricLine(
                 index: idx,
                 t: dto.t ?? 0,
@@ -614,9 +655,73 @@ struct LyricsPayload: Codable, Equatable {
                 words: dto.words,
                 bgText: bgTxt.isEmpty ? nil : bgTxt,
                 bgWords: dto.bgWords,
-                isBackground: isBg
+                isBackground: isBg,
+                agent: rawAgent?.isEmpty == true ? nil : rawAgent
             )
         }
+    }
+
+    var hasMultipleSingers: Bool {
+        let rawAgents = lines.map { $0.agent?.lowercased() }
+        let nonEmpty = Set(rawAgents.compactMap { $0 })
+        if nonEmpty.count > 1 { return true }
+        if nonEmpty.contains("v1000") || nonEmpty.contains(where: { $0.hasPrefix("g") }) {
+            return true
+        }
+        let hasUntagged = rawAgents.contains(nil)
+        if hasUntagged && nonEmpty.contains(where: { $0 == "v2" || $0 == "v2000" || $0.hasPrefix("o") }) {
+            return true
+        }
+        return false
+    }
+
+    func computedLineAlignments() -> [Int: LyricAlignment] {
+        guard hasMultipleSingers else { return [:] }
+
+        var agentSides: [String: LyricAlignment] = [:]
+        var lastSide: LyricAlignment = .leading
+        var assigned: [Int: LyricAlignment] = [:]
+
+        for line in lines {
+            guard let raw = line.agent?.lowercased(), !raw.isEmpty else {
+                assigned[line.index] = lastSide
+                continue
+            }
+
+            if raw == "v1000" || raw.hasPrefix("g") {
+                assigned[line.index] = .center
+                continue
+            }
+
+            if let known = agentSides[raw] {
+                assigned[line.index] = known
+                lastSide = known
+                continue
+            }
+
+            let side: LyricAlignment
+            if raw == "v1" {
+                side = .leading
+            } else if raw == "v2" || raw == "v2000" || raw.hasPrefix("o") {
+                side = .trailing
+            } else {
+                side = (lastSide == .leading) ? .trailing : .leading
+            }
+            agentSides[raw] = side
+            assigned[line.index] = side
+            lastSide = side
+        }
+
+        let nonCenter = assigned.values.filter { $0 != .center }
+        if !nonCenter.isEmpty {
+            let trailingCount = nonCenter.filter { $0 == .trailing }.count
+            if Double(trailingCount) / Double(nonCenter.count) >= 0.85 {
+                for (idx, align) in assigned where align != .center {
+                    assigned[idx] = (align == .trailing) ? .leading : .trailing
+                }
+            }
+        }
+        return assigned
     }
 }
 
