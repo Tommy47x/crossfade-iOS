@@ -433,18 +433,32 @@ final class AudioPlayerManager: ObservableObject {
         updateNowPlayingInfo()
     }
 
+    private var playHistory: [Track] = []
+    private var lastStartedTrack: Track?
+
     func playPrevious() {
         if progress.currentTime > 3.5 {
             seek(to: 0)
             return
         }
         guard !queue.isEmpty else { return }
+        if let prev = playHistory.popLast() {
+            if let idx = queue.firstIndex(where: { $0.id == prev.id }) {
+                currentIndex = idx
+            } else {
+                let insertIdx = min(max(0, currentIndex), queue.count)
+                queue.insert(prev, at: insertIdx)
+                currentIndex = insertIdx
+            }
+            startTrackAtCurrentIndex(useCrossfade: false, recordHistory: false)
+            return
+        }
         if currentIndex > 0 {
             currentIndex -= 1
-            startTrackAtCurrentIndex(useCrossfade: false)
+            startTrackAtCurrentIndex(useCrossfade: false, recordHistory: false)
         } else if repeatMode == .all {
             currentIndex = queue.count - 1
-            startTrackAtCurrentIndex(useCrossfade: false)
+            startTrackAtCurrentIndex(useCrossfade: false, recordHistory: false)
         } else {
             seek(to: 0)
         }
@@ -499,8 +513,13 @@ final class AudioPlayerManager: ObservableObject {
 
     // MARK: - Core Stream Loading, Preloading & Dual-Player Crossfade
 
-    private func startTrackAtCurrentIndex(useCrossfade: Bool) {
+    private func startTrackAtCurrentIndex(useCrossfade: Bool, recordHistory: Bool = true) {
         guard let track = currentTrack else { return }
+        if recordHistory, let prev = lastStartedTrack, prev.id != track.id {
+            playHistory.append(prev)
+            if playHistory.count > 50 { playHistory.removeFirst() }
+        }
+        lastStartedTrack = track
         playbackError = nil
         isBuffering = true
         currentLoadGeneration += 1
