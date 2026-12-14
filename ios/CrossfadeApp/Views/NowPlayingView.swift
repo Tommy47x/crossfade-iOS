@@ -519,13 +519,13 @@ private struct ArtistSheetLoaderView: View {
                         .foregroundColor(CrossfadeTheme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(CrossfadeTheme.bgObsidian.ignoresSafeArea())
+                .background(CrossfadeTheme.bgDeep.ignoresSafeArea())
             } else {
                 Text("Artist page unavailable")
                     .font(.system(size: 14))
                     .foregroundColor(CrossfadeTheme.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(CrossfadeTheme.bgObsidian.ignoresSafeArea())
+                    .background(CrossfadeTheme.bgDeep.ignoresSafeArea())
             }
         }
         .task {
