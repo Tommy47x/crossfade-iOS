@@ -52,7 +52,21 @@ struct GlassSurfaceModifier: ViewModifier {
     var cornerRadius: CGFloat = 18
     var highlightOpacity: Double = 0.14
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            fallbackGlass(content)
+        }
+#else
+        fallbackGlass(content)
+#endif
+    }
+
+    private func fallbackGlass(_ content: Content) -> some View {
         content
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
