@@ -16,7 +16,7 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
 [![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)](ios/CrossfadeApp)
 [![C++17](https://img.shields.io/badge/Core-C%2B%2B17-00599C?style=flat-square)](core)
 
-[**Download v2.0-beta (.ipa)**](../../releases) · [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Sideload on iPhone (No Mac)](#sideload-on-iphone-no-mac) · [Build Locally](#local-phase-0-verification)
+[**Download v2.1 (.ipa)**](../../releases) · [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Sideload on iPhone](#sideload-on-iphone-no-mac) · [Windows Guide](docs/WINDOWS_INSTALL.md) · [Build Locally](#local-phase-0-verification)
 
 </div>
 
@@ -34,9 +34,10 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
 - **120Hz Smooth SwiftUI Interface**:
   - **Dynamic Artwork Colors** extracted live from the current cover art, plus selectable **Dark Obsidian** and **Pure Black (OLED)** themes.
   - **Swipeable MiniPlayer**: Swipe left/right for Next/Previous track with haptic feedback, or swipe up to expand.
-  - **Quick Picks & Jump Back In** on Home, live search suggestions, and **Sleep Timer** (`15 / 30 / 45 / 60 min` or `End of Track`).
-- **Real-Time Word-Synced Lyrics & Background Echo Vocals**: On-demand 30 fps word-by-word highlight with smaller secondary/echo vocals (`x-bg`), live translations, tap-to-seek, and zero impact on playback startup speed — backed by a multi-provider cascade (Unison, `lrc.red`, SimpMusic, LRCLIB, YouTube Music timed lyrics) with automatic HTML entity decoding.
-- **Smart Search Radio Queue**: Tapping any song in Search plays it immediately and fills Up Next with YouTube Music Radio recommendations instead of queuing duplicate search hits.
+  - **Auto-Refreshing Home Feed**, **Quick Picks & Jump Back In**, **Persistent Search History**, and **Sleep Timer** (`15 / 30 / 45 / 60 min` or `End of Track`).
+  - **Tap Artist in Now Playing**: Tap the artist name on the player or lyrics header to jump straight to the artist's discography (even when `artistId` must be resolved dynamically).
+- **Real-Time Word-Synced Lyrics, Duet Alignment & Echo Vocals**: On-demand 30 fps word-by-word highlight with left/right duet alignment (`v1` / `v2` / centered group vocals, safely keeping solo/single-band tracks left-aligned), smaller secondary/echo vocals (`x-bg` + parenthesized lines), live translations, tap-to-seek, and a multi-provider cascade (Unison, `lrc.red`, SimpMusic, LRCLIB, YouTube Music timed lyrics) with automatic HTML entity decoding.
+- **Smart Search Radio Queue & True Shuffle History**: Tapping any song in Search plays it immediately and fills Up Next with YouTube Music Radio recommendations; pressing **Previous** with Shuffle active returns to the exact last track you listened to.
 - **Offline `.m4a` Downloads & LRU Stream Cache**: Save tracks permanently for offline listening or auto-cache streamed songs with a configurable storage limit (`512 MB / 1 GB / 2 GB`), backed by a persistent SQLite3 metadata cache (`core_cache.db`).
 - **Background Audio & System Controls**: Full Lock Screen, Dynamic Island, Control Center, and AirPods controls via `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`.
 - **Optional YouTube Music Sign-In**: Works anonymously out of the box, or sign in via built-in `WKWebView` to load your personal Liked Songs, playlists, and Home recommendations.
@@ -87,9 +88,10 @@ crossfade-iOS/
 
 1. **Download `Crossfade-iOS.ipa`**:
    - Go to **Actions → Build Crossfade iOS (.ipa)** on the latest green run, download **`Crossfade-iOS-IPA`**, and unzip it to get `Crossfade-iOS.ipa` *(or download directly from **Releases** if tagged `v*`)*.
-2. **Install via SideStore (Recommended for Linux / Windows)**:
-   - Install **SideStore** once using **[iLoader](https://github.com/nab138/iloader/releases)** over USB-C (with `usbmuxd` installed on Linux).
-   - On your iPhone, trust your developer certificate (**Settings → General → VPN & Device Management**), enable **Developer Mode**, and connect the local loopback VPN (**StosVPN** / **WireGuard**).
+2. **Install via SideStore (Windows / Linux)**:
+   - **Windows Users:** Follow the dedicated **[Windows Step-by-Step Guide](docs/WINDOWS_INSTALL.md)** (Apple USB drivers → iLoader → SideStore → StosVPN).
+   - **Linux Users:** Install **SideStore** once using **[iLoader](https://github.com/nab138/iloader/releases)** over USB-C (with `usbmuxd` installed).
+   - On your iPhone, trust your developer certificate (**Settings → General → VPN & Device Management**), enable **Developer Mode**, and connect **StosVPN** / **WireGuard**.
    - Open **SideStore → My Apps → `+`** and select **`Crossfade-iOS.ipa`** *(or tap **Import IPA** directly inside iLoader over USB)*.
    - Refresh with 1 tap inside SideStore every 7 days over Wi-Fi.
 
