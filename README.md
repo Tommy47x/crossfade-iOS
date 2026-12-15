@@ -16,7 +16,7 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
 [![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)](ios/CrossfadeApp)
 [![C++17](https://img.shields.io/badge/Core-C%2B%2B17-00599C?style=flat-square)](core)
 
-[**Download v2.1 (.ipa)**](../../releases) · [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Sideload on iPhone](#sideload-on-iphone-no-mac) · [Windows Guide](docs/WINDOWS_INSTALL.md) · [Build Locally](#local-phase-0-verification)
+[**Download v2.2-beta (.ipa)**](../../releases) · [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Sideload on iPhone](#sideload-on-iphone-no-mac) · [Windows Guide](docs/WINDOWS_INSTALL.md) · [Build Locally](#local-phase-0-verification)
 
 </div>
 
@@ -31,7 +31,8 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
 
 - **Real Dual-`AVPlayer` Crossfade (`0–12 s`)**: Pre-buffers the upcoming track inside the idle `AVPlayer` slot before the transition so crossfades and manual skips start immediately with an equal-power volume curve.
 - **Zero-OpenSSL Native Networking**: Uses Apple's `NSURLSession` (`http_apple.mm`) and a dependency-free RFC 3174 SHA-1 implementation (`sha1.h`) for `SAPISIDHASH` auth — no heavy OpenSSL static libs to cross-compile.
-- **120Hz Smooth SwiftUI Interface**:
+- **120Hz Smooth SwiftUI Interface & iOS 26 Liquid Glass**:
+  - **Native iOS 26 Liquid Glass** on Tab Bar, Navigation Bars, Sheets, MiniPlayer, and HUD pills (with `.ultraThinMaterial` fallback on iOS 16–25).
   - **Dynamic Artwork Colors** extracted live from the current cover art, plus selectable **Dark Obsidian** and **Pure Black (OLED)** themes.
   - **Swipeable MiniPlayer**: Swipe left/right for Next/Previous track with haptic feedback, or swipe up to expand.
   - **Auto-Refreshing Home Feed**, **Quick Picks & Jump Back In**, **Persistent Search History**, and **Sleep Timer** (`15 / 30 / 45 / 60 min` or `End of Track`).
