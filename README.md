@@ -16,7 +16,7 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
 [![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)](ios/CrossfadeApp)
 [![C++17](https://img.shields.io/badge/Core-C%2B%2B17-00599C?style=flat-square)](core)
 
-[**Download v2.2-beta (.ipa)**](../../releases) · [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Sideload on iPhone](#sideload-on-iphone-no-mac) · [Windows Guide](docs/WINDOWS_INSTALL.md) · [Build Locally](#local-phase-0-verification)
+[**Download v2.2 (.ipa)**](../../releases) · [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Sideload on iPhone](#sideload-on-iphone-no-mac) · [Windows Guide](docs/WINDOWS_INSTALL.md) · [Build Locally](#local-phase-0-verification)
 
 </div>
 
