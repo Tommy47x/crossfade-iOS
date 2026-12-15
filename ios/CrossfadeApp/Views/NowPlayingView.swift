@@ -537,11 +537,30 @@ private struct ArtistSheetLoaderView: View {
                 .first?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? artistName
             let query = primaryArtist.isEmpty ? artistName : primaryArtist
+            let norm: (String) -> String = {
+                $0.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let target = norm(query)
             if let res = try? await CoreBridge.shared.searchAll(query: query, limit: 15) {
-                if let first = res.artists.first, !first.browseId.isEmpty {
-                    resolvedId = first.browseId
-                } else if let songArtistId = res.songs.first(where: { !$0.artistId.isEmpty })?.artistId {
-                    resolvedId = songArtistId
+                if let top = res.top, top.kind == "artist", !top.id.isEmpty,
+                   (norm(top.title) == target || norm(top.title).contains(target) || target.contains(norm(top.title))) {
+                    resolvedId = top.id
+                } else if let exact = res.artists.first(where: { !$0.browseId.isEmpty && norm($0.name) == target }) {
+                    resolvedId = exact.browseId
+                } else if let partial = res.artists.first(where: {
+                    !$0.browseId.isEmpty && (norm($0.name).contains(target) || target.contains(norm($0.name)))
+                }) {
+                    resolvedId = partial.browseId
+                } else if let top = res.top, let aid = top.artistId, !aid.isEmpty,
+                          let ta = top.artist, (norm(ta) == target || norm(ta).contains(target)) {
+                    resolvedId = aid
+                } else if let song = res.songs.first(where: {
+                    !$0.artistId.isEmpty && (norm($0.artist) == target || norm($0.artist).contains(target))
+                }) {
+                    resolvedId = song.artistId
+                } else if let top = res.top, top.kind == "artist", !top.id.isEmpty {
+                    resolvedId = top.id
                 }
             }
         }
