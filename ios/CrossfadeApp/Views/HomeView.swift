@@ -87,33 +87,39 @@ struct HomeView: View {
 
     private var headerHero: some View {
         HStack(alignment: .center) {
-            HStack(spacing: 10) {
-                CrossfadeLogoMark()
-                    .frame(width: 32, height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.12))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-                    )
-
-                HStack(spacing: 0) {
-                    Text("Cross")
-                        .font(.system(size: 27, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                    Text("fade")
-                        .font(.system(size: 27, weight: .medium, design: .rounded))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [.white, Color(red: 0.914, green: 0.835, blue: 1.0).opacity(0.85)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    CrossfadeLogoMark()
+                        .frame(width: 32, height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.12))
                         )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                        )
+
+                    HStack(spacing: 0) {
+                        Text("Cross")
+                            .font(.system(size: 27, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                        Text("fade")
+                            .font(.system(size: 27, weight: .medium, design: .rounded))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [.white, Color(red: 0.914, green: 0.835, blue: 1.0).opacity(0.85)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    }
+                    .tracking(-0.5)
                 }
-                .tracking(-0.5)
+
+                Text("Free. Like it should be.")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(CrossfadeTheme.textSecondary)
             }
 
             Spacer()
