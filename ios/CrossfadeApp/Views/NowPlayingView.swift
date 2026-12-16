@@ -56,7 +56,8 @@ struct NowPlayingView: View {
                 NavigationStack {
                     ArtistSheetLoaderView(
                         artistId: track.artistId,
-                        artistName: track.artist
+                        artistName: track.artist,
+                        trackTitle: track.title
                     )
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -536,6 +537,7 @@ private struct NowPlayingTimelineView: View {
 private struct ArtistSheetLoaderView: View {
     let artistId: String
     let artistName: String
+    var trackTitle: String = ""
 
     @State private var resolvedId: String?
     @State private var isResolving = false
@@ -576,6 +578,14 @@ private struct ArtistSheetLoaderView: View {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
             let target = norm(query)
+            if !trackTitle.isEmpty,
+               let songRes = try? await CoreBridge.shared.searchAll(query: "\(query) \(trackTitle)", limit: 10),
+               let matchedSong = songRes.songs.first(where: {
+                   !$0.artistId.isEmpty && (norm($0.artist) == target || norm($0.artist).contains(target))
+               }) {
+                resolvedId = matchedSong.artistId
+                return
+            }
             if let res = try? await CoreBridge.shared.searchAll(query: query, limit: 15) {
                 if let top = res.top, top.kind == "artist", !top.id.isEmpty,
                    (norm(top.title) == target || norm(top.title).contains(target) || target.contains(norm(top.title))) {

@@ -13,9 +13,12 @@ final class ArtworkPaletteExtractor: ObservableObject {
     @Published private(set) var currentPalette: ArtworkPalette?
     private var cache: [String: ArtworkPalette] = [:]
 
+    private var activeTrackId: String = ""
+
     private init() {}
 
     func update(for trackId: String, image: UIImage?) {
+        activeTrackId = trackId
         guard !trackId.isEmpty else {
             currentPalette = nil
             return
@@ -24,8 +27,8 @@ final class ArtworkPaletteExtractor: ObservableObject {
             currentPalette = hit
             return
         }
+        currentPalette = nil
         guard let image else {
-            currentPalette = nil
             return
         }
 
@@ -35,6 +38,7 @@ final class ArtworkPaletteExtractor: ObservableObject {
                 if let extracted {
                     self.cache[trackId] = extracted
                 }
+                guard self.activeTrackId == trackId else { return }
                 self.currentPalette = extracted
             }
         }

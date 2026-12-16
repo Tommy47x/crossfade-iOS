@@ -47,6 +47,8 @@ struct LibraryView: View {
 
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
+                            listeningStatsCard
+
                             switch section {
                             case .liked:
                                 likedSectionContent
@@ -61,7 +63,6 @@ struct LibraryView: View {
                             case .saved:
                                 savedAlbumsAndArtistsSection
                             case .history:
-                                listeningStatsCard
                                 historySection
                             }
                         }
