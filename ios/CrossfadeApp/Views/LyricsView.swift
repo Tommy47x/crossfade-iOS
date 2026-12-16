@@ -520,7 +520,7 @@ private struct LyricLineRow: View {
             }()
             Text(line.displayMainText)
                 .font(.system(size: mainFontSize, weight: .bold, design: .rounded))
-                .foregroundColor(.white.opacity(alpha))
+                .foregroundColor(isActive ? accentPrimary : .white.opacity(alpha))
                 .shadow(color: isActive ? accentPrimary.opacity(0.35) : .clear, radius: isActive ? 10 : 0)
                 .multilineTextAlignment(alignment.textAlignment)
                 .fixedSize(horizontal: false, vertical: true)
@@ -708,10 +708,10 @@ private struct WordSyllableView: View {
                 if progress > 0.001 {
                     if progress >= 0.999 {
                         base
-                            .foregroundColor(.white.opacity(litAlpha))
+                            .foregroundColor(accentColor.opacity(litAlpha))
                     } else {
                         base
-                            .foregroundColor(.white.opacity(litAlpha))
+                            .foregroundColor(accentColor.opacity(litAlpha))
                             .mask {
                                 GeometryReader { geo in
                                     let feather = 0.24
