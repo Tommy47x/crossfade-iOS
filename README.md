@@ -16,7 +16,7 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
 [![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)](ios/CrossfadeApp)
 [![C++17](https://img.shields.io/badge/Core-C%2B%2B17-00599C?style=flat-square)](core)
 
-[**Download v2.3 (.ipa)**](../../releases) · [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Sideload on iPhone](#sideload-on-iphone-no-mac) · [Windows Guide](docs/WINDOWS_INSTALL.md) · [Build Locally](#local-phase-0-verification)
+[**Download v2.4 (.ipa)**](../../releases) · [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Sideload on iPhone](#sideload-on-iphone-no-mac) · [Windows Guide](docs/WINDOWS_INSTALL.md) · [Build Locally](#local-phase-0-verification)
 
 </div>
 
@@ -31,13 +31,13 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
 
 - **Real Dual-`AVPlayer` Crossfade (`0–12 s`)**: Pre-buffers the upcoming track inside the idle `AVPlayer` slot before the transition so crossfades and manual skips start immediately with an equal-power volume curve.
 - **Zero-OpenSSL Native Networking**: Uses Apple's `NSURLSession` (`http_apple.mm`) and a dependency-free RFC 3174 SHA-1 implementation (`sha1.h`) for `SAPISIDHASH` auth — no heavy OpenSSL static libs to cross-compile.
-- **120Hz Smooth SwiftUI Interface & iOS 26 Liquid Glass**:
-  - **Native iOS 26 Liquid Glass** on Tab Bar, Navigation Bars, Sheets, MiniPlayer, and HUD pills (with `.ultraThinMaterial` fallback on iOS 16–25).
+- **Atmospheric Dark Glassmorphism & *Infinity Blend* Identity**:
+  - Custom *Infinity Blend* app icon & theme-adaptive Home logo, borderless *Quick Picks*, grouped *Recommended Tracks* glass card, and **Native iOS 26 Liquid Glass** Tab Bar & MiniPlayer (with `.ultraThinMaterial` fallback on iOS 16–25).
   - **Dynamic Artwork Colors** extracted live from the current cover art, plus selectable **Dark Obsidian** and **Pure Black (OLED)** themes.
-  - **Swipeable MiniPlayer**: Swipe left/right for Next/Previous track with haptic feedback, or swipe up to expand.
-  - **Auto-Refreshing Home Feed**, **Quick Picks & Jump Back In**, **Persistent Search History**, and **Sleep Timer** (`15 / 30 / 45 / 60 min` or `End of Track`).
-  - **Tap Artist in Now Playing**: Tap the artist name on the player or lyrics header to jump straight to the artist's discography (even when `artistId` must be resolved dynamically).
-- **Real-Time Word-Synced Lyrics, Duet Alignment & Echo Vocals**: On-demand 30 fps word-by-word highlight with left/right duet alignment (`v1` / `v2` / centered group vocals, safely keeping solo/single-band tracks left-aligned), smaller secondary/echo vocals (`x-bg` + parenthesized lines), live translations, tap-to-seek, and a multi-provider cascade (Unison, `lrc.red`, SimpMusic, LRCLIB, YouTube Music timed lyrics) with automatic HTML entity decoding.
+  - **Swipeable MiniPlayer & Row Gestures**: Swipe right on any track row for *Play Next*, swipe left for *Like*, or long-press any track/cover art to *Copy Link* or *Share*.
+  - **Listening Stats & Personalized Home Radio**: Local play counts & listening minutes across Library tabs, seeding personalized *Recommended Tracks* from your top 5 most-played songs.
+  - **5-Band Real-Time Equalizer**: *Flat, Bass Boost, Vocal, Rock, Custom* presets powered by `MTAudioProcessingTap` + `Accelerate` (`vDSP_biquad`).
+- **Dynamic Cover-Art Lyrics & Instrumental Wait Ring**: On-demand 30 fps word-by-word highlight tinted dynamically from the current artwork, left/right duet alignment, smaller secondary/echo vocals (`x-bg` + parenthesized lines), a centered reactive clockwise wait ring with shrink-explode finish for intros & 3s+ instrumental breaks, live translations, tap-to-seek, and strict multi-provider cascade (Unison, `lrc.red`, LRCLIB, SimpMusic, YouTube Music).
 - **Smart Search Radio Queue & True Shuffle History**: Tapping any song in Search plays it immediately and fills Up Next with YouTube Music Radio recommendations; pressing **Previous** with Shuffle active returns to the exact last track you listened to.
 - **Offline `.m4a` Downloads & LRU Stream Cache**: Save tracks permanently for offline listening or auto-cache streamed songs with a configurable storage limit (`512 MB / 1 GB / 2 GB`), backed by a persistent SQLite3 metadata cache (`core_cache.db`).
 - **Background Audio & System Controls**: Full Lock Screen, Dynamic Island, Control Center, and AirPods controls via `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`.
@@ -53,9 +53,9 @@ Direct `VISIONOS` + `WEB_REMIX` InnerTube resolution over Apple `NSURLSession`, 
 |:---:|:---:|:---:|
 | <img src="docs/screenshots/home.jpg" alt="Home Feed" width="240"/> | <img src="docs/screenshots/now-playing.jpg" alt="Now Playing" width="240"/> | <img src="docs/screenshots/lyrics.jpg" alt="Real-Time Synced Lyrics" width="240"/> |
 
-| Library & MiniPlayer | Settings | Core Diagnostics |
+| 5-Band Equalizer | Library & Listening Stats | Search |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/library.jpg" alt="Library and MiniPlayer" width="240"/> | <img src="docs/screenshots/settings.jpg" alt="Settings" width="240"/> | <img src="docs/screenshots/core-diagnostics.jpg" alt="Core Diagnostics" width="240"/> |
+| <img src="docs/screenshots/equalizer.jpg" alt="5-Band Equalizer" width="240"/> | <img src="docs/screenshots/library.jpg" alt="Library and Listening Stats" width="240"/> | <img src="docs/screenshots/search.jpg" alt="Search" width="240"/> |
 
 </div>
 
