@@ -61,6 +61,7 @@ struct LibraryView: View {
                             case .saved:
                                 savedAlbumsAndArtistsSection
                             case .history:
+                                listeningStatsCard
                                 historySection
                             }
                         }
@@ -399,6 +400,47 @@ struct LibraryView: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+
+    private var listeningStatsCard: some View {
+        let mins = Int(library.totalListeningSeconds / 60)
+        let topArtists = library.artistPlayCounts
+            .sorted { $0.value > $1.value }
+            .prefix(3)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Listening Stats", systemImage: "chart.bar.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(library.accent.primary)
+                Spacer()
+                Text("\(mins) min")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundColor(CrossfadeTheme.textSecondary)
+            }
+
+            if !topArtists.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(topArtists.enumerated()), id: \.offset) { idx, item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("#\(idx + 1) \(item.key)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                            Text("\(item.value) plays")
+                                .font(.system(size: 10))
+                                .foregroundColor(CrossfadeTheme.textMuted)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .cardSurface(cornerRadius: 16)
     }
 
     @ViewBuilder

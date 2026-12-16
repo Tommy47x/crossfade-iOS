@@ -18,6 +18,9 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var savedAlbums: [AlbumPreview] = []
     @Published private(set) var savedArtists: [ArtistPreview] = []
     @Published private(set) var history: [Track] = []
+    @Published private(set) var playCounts: [String: Int] = (UserDefaults.standard.dictionary(forKey: "cf_stats_play_counts") as? [String: Int]) ?? [:]
+    @Published private(set) var artistPlayCounts: [String: Int] = (UserDefaults.standard.dictionary(forKey: "cf_stats_artist_counts") as? [String: Int]) ?? [:]
+    @Published private(set) var totalListeningSeconds: Double = UserDefaults.standard.double(forKey: "cf_stats_total_sec")
     @Published private(set) var downloadedTracks: [Track] = []
     @Published private(set) var downloadedIds: Set<String> = []
     @Published var isAuthenticated: Bool = false
@@ -172,6 +175,14 @@ final class LibraryStore: ObservableObject {
         if history.count > 150 {
             history = Array(history.prefix(150))
         }
+        playCounts[track.id, default: 0] += 1
+        if !track.artist.isEmpty {
+            artistPlayCounts[track.artist, default: 0] += 1
+        }
+        totalListeningSeconds += Double(track.durationSec > 0 ? track.durationSec : 180)
+        UserDefaults.standard.set(playCounts, forKey: "cf_stats_play_counts")
+        UserDefaults.standard.set(artistPlayCounts, forKey: "cf_stats_artist_counts")
+        UserDefaults.standard.set(totalListeningSeconds, forKey: "cf_stats_total_sec")
         saveToDisk()
     }
 

@@ -170,6 +170,8 @@ struct ArtworkImageView: View {
         Int(ceil(size * UIScreen.main.scale))
     }
 
+    @State private var swipeOffset: CGFloat = 0
+
     var body: some View {
         Group {
             if let img = cachedOrLoadedImage {
@@ -262,6 +264,8 @@ struct TrackRowView: View {
         player.currentTrack?.id == track.id
     }
 
+    @State private var swipeOffset: CGFloat = 0
+
     var body: some View {
         HStack(spacing: 12) {
             if let idx = indexNumber {
@@ -336,6 +340,54 @@ struct TrackRowView: View {
                 )
         )
         .contentShape(Rectangle())
+        .offset(x: swipeOffset)
+        .background(alignment: .leading) {
+            if swipeOffset > 12 {
+                HStack(spacing: 6) {
+                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                    Text("Play Next")
+                        .font(.system(size: 12, weight: .bold))
+                }
+                .foregroundColor(library.accent.primary)
+                .padding(.leading, 14)
+            }
+        }
+        .background(alignment: .trailing) {
+            if swipeOffset < -12 {
+                HStack(spacing: 6) {
+                    Text(library.isLiked(track) ? "Unlike" : "Like")
+                        .font(.system(size: 12, weight: .bold))
+                    Image(systemName: library.isLiked(track) ? "heart.slash.fill" : "heart.fill")
+                }
+                .foregroundColor(library.accent.secondary)
+                .padding(.trailing, 14)
+            }
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 26)
+                .onChanged { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy) * 1.4 else { return }
+                    swipeOffset = max(-88, min(88, dx * 0.65))
+                }
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    if abs(dx) > abs(dy) * 1.4 {
+                        if dx > 64 {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            player.enqueueNext(track)
+                        } else if dx < -64 {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            library.toggleLike(track)
+                        }
+                    }
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                        swipeOffset = 0
+                    }
+                }
+        )
         .onTapGesture(perform: onTap)
         .contextMenu { trackMenuItems }
         .sheet(isPresented: $showPlaylistPicker) {
@@ -429,6 +481,8 @@ struct AddToPlaylistSheet: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var newPlaylistName = ""
+
+    @State private var swipeOffset: CGFloat = 0
 
     var body: some View {
         NavigationStack {
