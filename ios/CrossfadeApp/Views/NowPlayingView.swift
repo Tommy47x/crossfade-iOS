@@ -30,6 +30,7 @@ struct NowPlayingView: View {
         GeometryReader { geo in
             ZStack {
                 blurredArtworkBackdrop(size: geo.size)
+                    .ignoresSafeArea()
 
                 standardPlayerStage(width: geo.size.width)
                     .frame(width: geo.size.width, height: geo.size.height)
@@ -37,6 +38,7 @@ struct NowPlayingView: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
         }
+        .ignoresSafeArea(.container, edges: .bottom)
         .animation(.easeInOut(duration: 0.4), value: accentPrimary)
         .sheet(isPresented: $showQueueSheet) {
             QueueSheetView()
@@ -374,7 +376,7 @@ struct NowPlayingView: View {
                         .foregroundColor(.white)
                     }
                 }
-                .padding(.bottom, 14)
+                .padding(.bottom, 6)
             } else {
                 Spacer(minLength: 4)
             }
