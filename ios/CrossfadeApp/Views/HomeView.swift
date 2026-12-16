@@ -89,32 +89,24 @@ struct HomeView: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 10) {
-                    CrossfadeLogoMark()
-                        .frame(width: 32, height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.12))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-                        )
+                    CrossfadeLogoMark(
+                        primary: library.accent.primary,
+                        secondary: library.accent.secondary
+                    )
+                    .frame(width: 34, height: 34)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(library.accent.primary.opacity(0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                    )
 
-                    HStack(spacing: 0) {
-                        Text("Cross")
-                            .font(.system(size: 27, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-                        Text("fade")
-                            .font(.system(size: 27, weight: .medium, design: .rounded))
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [.white, Color(red: 0.914, green: 0.835, blue: 1.0).opacity(0.85)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                    }
-                    .tracking(-0.5)
+                    Text("Crossfade")
+                        .font(.system(size: 27, weight: .bold, design: .default))
+                        .tracking(-0.6)
+                        .foregroundColor(.white)
                 }
 
                 Text("Free. Like it should be.")
@@ -138,10 +130,7 @@ struct HomeView: View {
                     .padding(.vertical, 9)
                     .background(
                         LinearGradient(
-                            colors: [
-                                Color(red: 0.576, green: 0.200, blue: 0.918),
-                                Color(red: 0.859, green: 0.153, blue: 0.467)
-                            ],
+                            colors: [library.accent.primary, library.accent.secondary],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
@@ -152,7 +141,7 @@ struct HomeView: View {
                         Capsule()
                             .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
                     )
-                    .shadow(color: Color(red: 0.925, green: 0.282, blue: 0.600).opacity(0.30), radius: 12, x: 0, y: 4)
+                    .shadow(color: library.accent.secondary.opacity(0.30), radius: 12, x: 0, y: 4)
                 }
             }
         }
@@ -403,64 +392,61 @@ struct HomeView: View {
 }
 
 private struct CrossfadeLogoMark: View {
+    let primary: Color
+    let secondary: Color
+
     var body: some View {
         ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.40),
-                            Color.clear
-                        ],
-                        center: .center,
-                        startRadius: 1,
-                        endRadius: 10
-                    )
+            infinityPath(scaleX: 1.0, scaleY: 1.0)
+                .stroke(
+                    LinearGradient(
+                        colors: [primary, secondary],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
                 )
-                .frame(width: 16, height: 16)
-                .blur(radius: 3)
+                .shadow(color: primary.opacity(0.45), radius: 3)
 
-            // Fade-out curve (top-left -> bottom-right)
-            Path { path in
-                path.move(to: CGPoint(x: 6, y: 9))
-                path.addCurve(
-                    to: CGPoint(x: 26, y: 23),
-                    control1: CGPoint(x: 14, y: 9),
-                    control2: CGPoint(x: 18, y: 23)
+            infinityPath(scaleX: 1.04, scaleY: 1.12)
+                .stroke(
+                    LinearGradient(
+                        colors: [primary.opacity(0.55), secondary.opacity(0.55)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    style: StrokeStyle(lineWidth: 1.0, lineCap: .round)
                 )
-            }
-            .stroke(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.659, green: 0.333, blue: 0.969),
-                        Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.20)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
-            )
 
-            // Fade-in curve (bottom-left -> top-right)
-            Path { path in
-                path.move(to: CGPoint(x: 6, y: 23))
-                path.addCurve(
-                    to: CGPoint(x: 26, y: 9),
-                    control1: CGPoint(x: 14, y: 23),
-                    control2: CGPoint(x: 18, y: 9)
+            infinityPath(scaleX: 0.96, scaleY: 0.88)
+                .stroke(
+                    LinearGradient(
+                        colors: [primary.opacity(0.40), secondary.opacity(0.40)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    style: StrokeStyle(lineWidth: 0.9, lineCap: .round)
                 )
+        }
+    }
+
+    private func infinityPath(scaleX: CGFloat, scaleY: CGFloat) -> Path {
+        Path { path in
+            let cx: CGFloat = 17
+            let cy: CGFloat = 17
+            let a: CGFloat = 11.5 * scaleX
+            let steps = 64
+            for i in 0...steps {
+                let t = (CGFloat(i) / CGFloat(steps)) * 2 * .pi
+                let denom = 1 + sin(t) * sin(t)
+                let x = cx + a * cos(t) / denom
+                let y = cy + (a * 1.12 * scaleY) * sin(t) * cos(t) / denom
+                if i == 0 {
+                    path.move(to: CGPoint(x: x, y: y))
+                } else {
+                    path.addLine(to: CGPoint(x: x, y: y))
+                }
             }
-            .stroke(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.925, green: 0.282, blue: 0.600).opacity(0.20),
-                        Color(red: 0.925, green: 0.282, blue: 0.600)
-                    ],
-                    startPoint: .bottomLeading,
-                    endPoint: .topTrailing
-                ),
-                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
-            )
         }
     }
 }
