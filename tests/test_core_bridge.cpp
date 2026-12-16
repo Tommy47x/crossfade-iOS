@@ -306,7 +306,7 @@ void test_ttml_nested_spans_and_bg_vocals()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(json, root, err));
-    CHECK(root["version"].as_int() == 7);
+    CHECK(root["version"].as_int() == 8);
     CHECK(root.boolean("synced"));
     CHECK(root["lines"].size() == 4);
     CHECK(root["lines"].at(0).boolean("is_background"));
@@ -415,11 +415,11 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         cf_free_string(agent_res);
     }
 
-    // Seed a clean v7 Unison entry with bg_text/bg_words/agent; cf_lyrics must serve it from cache.
-    const std::string clean_v7 =
-        R"({"version":7,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","agent":"v1","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
-    CHECK(core_cache::put("lyrics", "v7Clean1234:en", clean_v7));
-    char *clean_res = cf_lyrics("v7Clean1234", "en");
+    // Seed a clean v8 Unison entry with bg_text/bg_words/agent; cf_lyrics must serve it from cache.
+    const std::string clean_v8 =
+        R"({"version":8,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","agent":"v1","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
+    CHECK(core_cache::put("lyrics", "v8Clean1234:en", clean_v8));
+    char *clean_res = cf_lyrics("v8Clean1234", "en");
     CHECK(clean_res != nullptr);
     if (clean_res)
     {
@@ -427,7 +427,7 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         std::string err;
         CHECK(jsonv::Value::parse(clean_res, env, err));
         CHECK(env.boolean("ok"));
-        CHECK(env["data"]["version"].as_int() == 7);
+        CHECK(env["data"]["version"].as_int() == 8);
         CHECK(env["data"]["lines"].at(0).str("agent") == "v1");
         CHECK(env["data"]["lines"].at(0).str("bg_text") == "echo");
         CHECK(env["data"]["lines"].at(0)["bg_words"].size() == 1);
@@ -472,7 +472,7 @@ void test_ytm_string_cue_and_description_fallback()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(parsed, root, err));
-    CHECK(root["version"].as_int() == 7);
+    CHECK(root["version"].as_int() == 8);
     CHECK(root.boolean("synced"));
     CHECK(root.str("source") == "LyricFind");
     CHECK(root["lines"].size() == 2);
@@ -809,7 +809,7 @@ void test_duet_agents_ttml_and_lrc()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(json, root, err));
-    CHECK(root["version"].as_int() == 7);
+    CHECK(root["version"].as_int() == 8);
     CHECK(root["lines"].at(0).str("agent") == "v1");
     CHECK(root["lines"].at(1).str("agent") == "v2");
     CHECK(root["lines"].at(2).str("agent") == "v1000");
@@ -887,6 +887,92 @@ void test_duet_agents_ttml_and_lrc()
         CHECK(glines[1].agent.empty());
     }
 }
+void test_strict_lyrics_matching_and_simpmusic_guards()
+{
+    // Mismatched non-empty artist must score < 0 even on exact title match.
+    CHECK(native::title_artist_score("Wild for the Night", "Wrong Artist",
+                                     "Wild for the Night", "A$AP Rocky") < 0.0);
+    CHECK(native::title_artist_score("Wild for the Night (feat. Skrillex & Birdy Nam Nam)",
+                                     "A$AP Rocky",
+                                     "Wild for the Night", "A$AP Rocky") > 50.0);
+
+    // SimpMusic: reject vote < 0, wrong artist, or duration diff > 10s; accept valid match.
+    const std::string simp_bad = R"({
+        "type": "success",
+        "data": [
+            {
+                "songTitle": "Wild for the Night",
+                "artistName": "A$AP Rocky",
+                "durationSeconds": 213,
+                "vote": -1,
+                "richSyncLyrics": "[00:01.00]<00:01.00>Downvoted<00:02.00>"
+            },
+            {
+                "songTitle": "Wild for the Night",
+                "artistName": "Some Other Artist",
+                "durationSeconds": 213,
+                "vote": 5,
+                "richSyncLyrics": "[00:01.00]<00:01.00>Wrong<00:02.00>"
+            },
+            {
+                "songTitle": "Wild for the Night",
+                "artistName": "A$AP Rocky",
+                "durationSeconds": 180,
+                "vote": 2,
+                "richSyncLyrics": "[00:01.00]<00:01.00>WrongDur<00:02.00>"
+            }
+        ]
+    })";
+    CHECK(native::parse_simpmusic_lyrics_json(
+              simp_bad, "Wild for the Night", "A$AP Rocky", 213)
+              .empty());
+
+    const std::string simp_good = R"json({
+        "type": "success",
+        "data": [
+            {
+                "songTitle": "Wild for the Night (feat. Skrillex)",
+                "artistName": "A$AP Rocky",
+                "durationSeconds": 212,
+                "vote": 2,
+                "richSyncLyrics": "[00:10.00]<00:10.00>Wake <00:10.50>up<00:11.00>"
+            }
+        ]
+    })json";
+    const std::string simp_ok = native::parse_simpmusic_lyrics_json(
+        simp_good, "Wild for the Night", "A$AP Rocky", 213);
+    CHECK(!simp_ok.empty());
+    jsonv::Value sroot;
+    std::string err;
+    CHECK(jsonv::Value::parse(simp_ok, sroot, err));
+    CHECK(sroot["version"].as_int() == 8);
+    CHECK(sroot["lines"].at(0).str("text") == "Wake up");
+
+    // LRCLIB search: reject wrong-artist hit even with hasWordSync, select matching hit.
+    const std::string lrclib_hits = R"([
+        {
+            "trackName": "Wild for the Night",
+            "artistName": "Impostor Artist",
+            "duration": 213,
+            "instrumental": false,
+            "hasWordSync": true,
+            "lyricsfile": "version: '1.0'\nlines:\n- text: Wrong lyrics\n  start_ms: 1000\n  end_ms: 2000\n  words:\n  - text: 'Wrong '\n    start_ms: 1000\n  - text: 'lyrics'\n    start_ms: 1500\n"
+        },
+        {
+            "trackName": "Wild for the Night",
+            "artistName": "A$AP Rocky",
+            "duration": 213,
+            "instrumental": false,
+            "syncedLyrics": "[00:10.00]Wake up feeling blessed up"
+        }
+    ])";
+    const std::string lrc_ok = native::parse_lrclib_search_json(
+        lrclib_hits, "Wild for the Night", "A$AP Rocky", 213);
+    CHECK(!lrc_ok.empty());
+    jsonv::Value lroot;
+    CHECK(jsonv::Value::parse(lrc_ok, lroot, err));
+    CHECK(lroot["lines"].at(0).str("text") == "Wake up feeling blessed up");
+}
 } // namespace
 
 int main()
@@ -905,6 +991,7 @@ int main()
     test_html_entity_decoding_across_all_lyrics_paths();
     test_parenthesized_bg_vocals();
     test_duet_agents_ttml_and_lrc();
+    test_strict_lyrics_matching_and_simpmusic_guards();
 
     if (g_failures == 0)
     {

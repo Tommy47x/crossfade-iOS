@@ -48,7 +48,12 @@ struct LyricsView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var userScrolled = false
+    @State private var syncScrollTrigger = 0
     @State private var scrollPauseTask: Task<Void, Never>?
+
+    private var lyricsFontSize: CGFloat {
+        CGFloat(min(34.0, max(18.0, library.lyricsFontSize)))
+    }
 
     private var effectiveTargetLang: String {
         library.lyricsTranslationEnabled ? library.lyricsTranslationLang : "off"
@@ -132,6 +137,8 @@ struct LyricsView: View {
                 accentPrimary: accentPrimary,
                 accentSecondary: accentSecondary,
                 showTranslations: library.lyricsTranslationEnabled,
+                mainFontSize: lyricsFontSize,
+                syncScrollTrigger: syncScrollTrigger,
                 userScrolled: $userScrolled,
                 onUserDrag: { pauseAutoScrollBriefly() },
                 onTapLine: { line in
@@ -168,6 +175,7 @@ struct LyricsView: View {
                         userScrolled = false
                     }
                     scrollPauseTask?.cancel()
+                    syncScrollTrigger += 1
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.up.and.down.circle.fill")
@@ -262,6 +270,8 @@ private struct SyncedLyricsScrollContainer: View {
     let accentPrimary: Color
     let accentSecondary: Color
     let showTranslations: Bool
+    let mainFontSize: CGFloat
+    let syncScrollTrigger: Int
     @Binding var userScrolled: Bool
     let onUserDrag: () -> Void
     let onTapLine: (LyricLine) -> Void
@@ -279,6 +289,8 @@ private struct SyncedLyricsScrollContainer: View {
         accentPrimary: Color,
         accentSecondary: Color,
         showTranslations: Bool,
+        mainFontSize: CGFloat,
+        syncScrollTrigger: Int,
         userScrolled: Binding<Bool>,
         onUserDrag: @escaping () -> Void,
         onTapLine: @escaping (LyricLine) -> Void
@@ -288,6 +300,8 @@ private struct SyncedLyricsScrollContainer: View {
         self.accentPrimary = accentPrimary
         self.accentSecondary = accentSecondary
         self.showTranslations = showTranslations
+        self.mainFontSize = mainFontSize
+        self.syncScrollTrigger = syncScrollTrigger
         self._userScrolled = userScrolled
         self.onUserDrag = onUserDrag
         self.onTapLine = onTapLine
@@ -335,6 +349,7 @@ private struct SyncedLyricsScrollContainer: View {
                             isActive: active,
                             isPast: activeIdx.map { line.index < $0 } ?? false,
                             showTranslations: showTranslations,
+                            mainFontSize: mainFontSize,
                             accentPrimary: accentPrimary,
                             accentSecondary: accentSecondary,
                             fallbackTime: progress.currentTime,
@@ -366,6 +381,12 @@ private struct SyncedLyricsScrollContainer: View {
                     proxy.scrollTo(idx, anchor: UnitPoint(x: 0.5, y: 0.34))
                 }
             }
+            .onChange(of: syncScrollTrigger) { _ in
+                guard let idx = activeIdx else { return }
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    proxy.scrollTo(idx, anchor: UnitPoint(x: 0.5, y: 0.34))
+                }
+            }
             .onAppear {
                 if let idx = activeIdx {
                     DispatchQueue.main.async {
@@ -387,14 +408,16 @@ private struct LyricLineRow: View {
     let isActive: Bool
     let isPast: Bool
     let showTranslations: Bool
+    let mainFontSize: CGFloat
     let accentPrimary: Color
     let accentSecondary: Color
     let fallbackTime: Double
     let isPlaying: Bool
     let preciseTimeProvider: () -> Double
 
-    private static let mainFontSize: CGFloat = 25
-    private static let bgFontSize: CGFloat = 15.5 // ~0.62x of main font size
+    private var bgFontSize: CGFloat {
+        mainFontSize * 0.62
+    }
 
     private var leadingPadding: CGFloat {
         guard hasMultipleSingers else { return 0 }
@@ -480,7 +503,7 @@ private struct LyricLineRow: View {
                 WordSyncedBlockView(
                     words: words,
                     nowMs: nowMs,
-                    fontSize: Self.mainFontSize,
+                    fontSize: mainFontSize,
                     fontWeight: .bold,
                     unlitAlpha: 0.34,
                     litAlpha: 1.0,
@@ -496,7 +519,7 @@ private struct LyricLineRow: View {
                 return isPast ? 0.32 : 0.36
             }()
             Text(line.displayMainText)
-                .font(.system(size: Self.mainFontSize, weight: .bold, design: .rounded))
+                .font(.system(size: mainFontSize, weight: .bold, design: .rounded))
                 .foregroundColor(.white.opacity(alpha))
                 .shadow(color: isActive ? accentPrimary.opacity(0.35) : .clear, radius: isActive ? 10 : 0)
                 .multilineTextAlignment(alignment.textAlignment)
@@ -520,7 +543,7 @@ private struct LyricLineRow: View {
                     WordSyncedBlockView(
                         words: bgWords,
                         nowMs: nowMs,
-                        fontSize: Self.bgFontSize,
+                        fontSize: bgFontSize,
                         fontWeight: .semibold,
                         unlitAlpha: 0.30,
                         litAlpha: 0.78,
@@ -531,7 +554,7 @@ private struct LyricLineRow: View {
                 }
             } else {
                 Text(line.displayBgText)
-                    .font(.system(size: Self.bgFontSize, weight: .semibold, design: .rounded))
+                    .font(.system(size: bgFontSize, weight: .semibold, design: .rounded))
                     .foregroundColor(.white.opacity(isActive ? 0.76 : 0.70))
                     .multilineTextAlignment(alignment.textAlignment)
                     .fixedSize(horizontal: false, vertical: true)
@@ -676,6 +699,8 @@ private struct WordSyllableView: View {
     var body: some View {
         let base = Text(word.text)
             .font(.system(size: fontSize, weight: fontWeight, design: .rounded))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: true)
 
         base
             .foregroundColor(.white.opacity(unlitAlpha))
@@ -750,7 +775,7 @@ private struct WordFlowLayout: Layout {
                 : intrinsic
 
             let neededGap = current.items.isEmpty ? 0 : pendingGap
-            if !current.items.isEmpty && maxWidth.isFinite && current.width + neededGap + size.width > maxWidth + 0.5 {
+            if !current.items.isEmpty && maxWidth.isFinite && current.width + neededGap + size.width > maxWidth {
                 rows.append(current)
                 current = FlowRow()
                 pendingGap = 0
@@ -795,10 +820,13 @@ private struct WordFlowLayout: Layout {
             }
 
             for item in row.items {
+                let itemProposal: ProposedViewSize = item.size.width <= bounds.width
+                    ? .unspecified
+                    : ProposedViewSize(width: bounds.width, height: nil)
                 item.subview.place(
                     at: CGPoint(x: currentX, y: currentY),
                     anchor: .topLeading,
-                    proposal: ProposedViewSize(item.size)
+                    proposal: itemProposal
                 )
                 currentX += item.size.width + item.trailingSpace
             }

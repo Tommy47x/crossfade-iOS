@@ -4,8 +4,10 @@ struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: AudioPlayerManager
 
+    @ObservedObject private var eq = EQEngine.shared
     @State private var showLoginSheet = false
     @State private var showDiagnosticsSheet = false
+    @State private var showEQSheet = false
     @State private var streamCacheBytes: Int64 = 0
     @State private var offlineBytes: Int64 = 0
     @State private var sqliteEntries: Int = 0
@@ -74,9 +76,42 @@ struct SettingsView: View {
 
                         Toggle("Auto-Extend Queue with Radio", isOn: $library.autoRadio)
                         Toggle("Auto-Cache Played Streams (.m4a)", isOn: $library.autoCacheAudio)
+
+                        Toggle("Auto-Download Liked on Wi-Fi", isOn: $library.wifiAutoDownloadLiked)
+                            .onChange(of: library.wifiAutoDownloadLiked) { enabled in
+                                if enabled {
+                                    library.syncLikedDownloadsIfNeeded()
+                                }
+                            }
+
+                        Button {
+                            showEQSheet = true
+                        } label: {
+                            HStack {
+                                Text("5-Band Equalizer")
+                                    .foregroundColor(.white)
+                                Spacer()
+                                Text(eq.isEnabled ? eq.preset.rawValue : "Off")
+                                    .foregroundColor(eq.isEnabled && eq.preset != .flat ? library.accent.primary : CrossfadeTheme.textSecondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(CrossfadeTheme.textMuted)
+                            }
+                        }
                     }
 
                     Section("Lyrics & Translation") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Lyrics Font Size")
+                                Spacer()
+                                Text("\(Int(library.lyricsFontSize)) pt")
+                                    .foregroundColor(library.accent.primary)
+                                    .fontWeight(.bold)
+                            }
+                            Slider(value: $library.lyricsFontSize, in: 18...34, step: 1)
+                        }
+
                         Toggle("Translate Foreign Lyrics", isOn: $library.lyricsTranslationEnabled)
                         if library.lyricsTranslationEnabled {
                             Picker("Translation Language", selection: $library.lyricsTranslationLang) {
@@ -150,7 +185,7 @@ struct SettingsView: View {
                         HStack {
                             Text("Version")
                             Spacer()
-                            Text("2.0-beta (iOS)")
+                            Text(appVersionLabel)
                                 .foregroundColor(CrossfadeTheme.textSecondary)
                         }
                     }
@@ -172,7 +207,16 @@ struct SettingsView: View {
                 DiagnosticsSheetView()
                     .environmentObject(library)
             }
+            .sheet(isPresented: $showEQSheet) {
+                EqualizerSheetView()
+                    .environmentObject(library)
+            }
         }
+    }
+
+    private var appVersionLabel: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.3"
+        return "\(short) (iOS)"
     }
 
     private func refreshStorageMetrics() {

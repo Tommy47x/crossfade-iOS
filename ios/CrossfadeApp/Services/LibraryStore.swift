@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import SwiftUI
 
 private struct PersistedLibrarySnapshot: Codable {
@@ -22,14 +23,17 @@ final class LibraryStore: ObservableObject {
     @Published var isAuthenticated: Bool = false
     @Published var downloadingIds: Set<String> = []
     @Published var downloadError: String?
+    @Published private(set) var isOnWiFi: Bool = false
 
     // Settings
     @AppStorage("cf_crossfade_sec") var crossfadeSeconds: Double = 4.0
     @AppStorage("cf_auto_cache") var autoCacheAudio: Bool = true
     @AppStorage("cf_auto_radio") var autoRadio: Bool = true
+    @AppStorage("cf_wifi_auto_download") var wifiAutoDownloadLiked: Bool = false
     @AppStorage("cf_stream_cache_limit_mb") var streamCacheLimitMB: Int = 1024
     @AppStorage("cf_lyrics_translate") var lyricsTranslationEnabled: Bool = true
     @AppStorage("cf_lyrics_lang") var lyricsTranslationLang: String = "ro"
+    @AppStorage("cf_lyrics_font_size") var lyricsFontSize: Double = 25.0
     @AppStorage("cf_accent_preset") var accentPresetRaw: String = AccentPreset.electricBlue.rawValue
     @AppStorage("cf_bg_theme") var backgroundThemeRaw: String = BackgroundTheme.darkObsidian.rawValue
     @AppStorage("cf_dynamic_colors") var dynamicArtworkColors: Bool = true
@@ -61,6 +65,9 @@ final class LibraryStore: ObservableObject {
     private let libraryFileURL: URL
     let downloadsDirectory: URL
     let streamCacheDirectory: URL
+    private let pathMonitor = NWPathMonitor()
+    private let monitorQueue = DispatchQueue(label: "com.crossfade.network.monitor", qos: .utility)
+    private var wifiSyncTask: Task<Void, Never>?
 
     private static let downloadSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -87,6 +94,39 @@ final class LibraryStore: ObservableObject {
         self.isAuthenticated = CoreBridge.shared.isAuthenticated
         loadFromDisk()
         enforceStreamCacheLimitAsync()
+        startNetworkMonitor()
+    }
+
+    deinit {
+        pathMonitor.cancel()
+    }
+
+    private func startNetworkMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let wifi = (path.status == .satisfied) && !path.isExpensive && path.usesInterfaceType(.wifi)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let becameWiFi = wifi && !self.isOnWiFi
+                self.isOnWiFi = wifi
+                if becameWiFi && self.wifiAutoDownloadLiked {
+                    self.syncLikedDownloadsIfNeeded()
+                }
+            }
+        }
+        pathMonitor.start(queue: monitorQueue)
+    }
+
+    func syncLikedDownloadsIfNeeded() {
+        guard wifiAutoDownloadLiked && isOnWiFi && wifiSyncTask == nil else { return }
+        wifiSyncTask = Task {
+            defer { self.wifiSyncTask = nil }
+            for track in self.likedTracks {
+                guard self.wifiAutoDownloadLiked && self.isOnWiFi && !Task.isCancelled else { break }
+                if !self.isDownloaded(track) && !self.downloadingIds.contains(track.id) {
+                    await self.downloadTrackOffline(track)
+                }
+            }
+        }
     }
 
     func refreshAuthState() {
@@ -110,6 +150,9 @@ final class LibraryStore: ObservableObject {
             likedTracks.removeAll(where: { $0.id == track.id })
         } else {
             likedTracks.insert(track, at: 0)
+            if wifiAutoDownloadLiked && isOnWiFi && !isDownloaded(track) {
+                Task { await downloadTrackOffline(track) }
+            }
         }
         saveToDisk()
 

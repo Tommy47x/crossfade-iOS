@@ -5,10 +5,12 @@ struct NowPlayingView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var paletteStore = ArtworkPaletteExtractor.shared
+    @ObservedObject private var eq = EQEngine.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var showQueueSheet = false
     @State private var showSleepSheet = false
+    @State private var showEQSheet = false
     @State private var showLyrics = false
     @State private var showArtistSheet = false
 
@@ -43,6 +45,10 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showQueueSheet) {
             QueueSheetView()
                 .environmentObject(player)
+                .environmentObject(library)
+        }
+        .sheet(isPresented: $showEQSheet) {
+            EqualizerSheetView()
                 .environmentObject(library)
         }
         .sheet(isPresented: $showArtistSheet) {
@@ -142,14 +148,26 @@ struct NowPlayingView: View {
 
                 Spacer()
 
-                Button {
-                    showSleepSheet = true
-                } label: {
-                    Image(systemName: player.sleepTimerChoice != .off ? "moon.stars.fill" : "moon.stars")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(player.sleepTimerChoice != .off ? accentPrimary : .white)
-                        .frame(width: 40, height: 40)
-                        .glassSurface(cornerRadius: 20)
+                HStack(spacing: 8) {
+                    Button {
+                        showEQSheet = true
+                    } label: {
+                        Image(systemName: "slider.vertical.3")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(eq.isEnabled && eq.preset != .flat ? accentPrimary : .white)
+                            .frame(width: 40, height: 40)
+                            .glassSurface(cornerRadius: 20)
+                    }
+
+                    Button {
+                        showSleepSheet = true
+                    } label: {
+                        Image(systemName: player.sleepTimerChoice != .off ? "moon.stars.fill" : "moon.stars")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(player.sleepTimerChoice != .off ? accentPrimary : .white)
+                            .frame(width: 40, height: 40)
+                            .glassSurface(cornerRadius: 20)
+                    }
                 }
             }
             .padding(.top, 14)

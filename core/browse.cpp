@@ -2126,70 +2126,7 @@ bool extract_dash_artist_title(const std::string &raw_title,
     return true;
 }
 
-double title_artist_score(const std::string &cand_title, const std::string &cand_artist,
-                          const std::string &want_title, const std::string &want_artist)
-{
-    const std::string ct = ascii_lower(clean_song_title(cand_title, cand_artist));
-    const std::string wt = ascii_lower(clean_song_title(want_title, want_artist));
-    if (ct.empty() || wt.empty())
-        return 0.0;
-
-    double score = 0.0;
-    if (ct == wt)
-        score += 60.0;
-    else if (ct.find(wt) != std::string::npos || wt.find(ct) != std::string::npos)
-        score += 35.0;
-    else
-    {
-        // Word overlap ratio.
-        std::vector<std::string> wwords;
-        for (std::size_t i = 0; i < wt.size();)
-        {
-            while (i < wt.size() && !std::isalnum((unsigned char)wt[i]))
-                ++i;
-            std::size_t j = i;
-            while (j < wt.size() && std::isalnum((unsigned char)wt[j]))
-                ++j;
-            if (j > i)
-                wwords.push_back(wt.substr(i, j - i));
-            i = j;
-        }
-        int matched = 0;
-        for (const std::string &w : wwords)
-            if (contains_word_ci(ct, w))
-                ++matched;
-        if (wwords.empty() || matched == 0)
-            return -100.0;
-        score += 30.0 * ((double)matched / (double)wwords.size());
-    }
-
-    // Disqualify mismatched live / remix / acoustic / karaoke edits unless wanted.
-    const std::string raw_ct = ascii_lower(cand_title);
-    const std::string raw_wt = ascii_lower(want_title);
-    static const char *kQualifiers[] = {"live", "remix", "acoustic", "karaoke", "instrumental", "sped up", "slowed"};
-    for (const char *q : kQualifiers)
-    {
-        const bool cand_has = contains_word_ci(raw_ct, q);
-        const bool want_has = contains_word_ci(raw_wt, q);
-        if (cand_has && !want_has)
-            score -= 50.0;
-    }
-
-    const std::string ca = ascii_lower(clean_artist_name(cand_artist));
-    const std::string wa = ascii_lower(clean_artist_name(want_artist));
-    const std::string pa = ascii_lower(primary_artist(want_artist));
-    if (!wa.empty() && !ca.empty())
-    {
-        if (ca == wa || (!pa.empty() && ca == pa))
-            score += 40.0;
-        else if (ca.find(wa) != std::string::npos || wa.find(ca) != std::string::npos ||
-                 (!pa.empty() && ca.find(pa) != std::string::npos))
-            score += 25.0;
-        else
-            score -= 15.0;
-    }
-    return score;
-}
+// `title_artist_score` is defined in `namespace native`.
 
 long long json_ms(const jsonv::Value &v)
 {
@@ -2207,6 +2144,7 @@ struct LyricMatch
     std::string language;
     bool synced = false;
     bool has_words = false;
+    bool low_confidence = false;
 };
 
 bool has_any_words(const std::vector<LyricLine> &lines)
@@ -2796,14 +2734,12 @@ bool extract_lrclib_hit(const jsonv::Value &hit, LyricMatch &out)
     return false;
 }
 
-bool pick_lrclib_search(const std::string &url,
-                        const std::string &title,
-                        const std::string &artist,
-                        int duration,
-                        bool require_title_match,
-                        LyricMatch &best)
+bool select_lrclib_search_payload(const std::string &body,
+                                  const std::string &title,
+                                  const std::string &artist,
+                                  int duration,
+                                  LyricMatch &best)
 {
-    const std::string body = get_text(url);
     jsonv::Value root;
     std::string parse_error;
     if (body.empty() || !jsonv::Value::parse(body, root, parse_error) || !root.is_array())
@@ -2822,7 +2758,7 @@ bool pick_lrclib_search(const std::string &url,
         const std::string h_title = hit.str("trackName");
         const std::string h_artist = hit.str("artistName");
         double score = title_artist_score(h_title, h_artist, title, artist);
-        if (require_title_match && score < 0.0)
+        if (score < 0.0)
             continue;
         LyricMatch cand;
         if (!extract_lrclib_hit(hit, cand))
@@ -2841,6 +2777,15 @@ bool pick_lrclib_search(const std::string &url,
         }
     }
     return found;
+}
+
+bool pick_lrclib_search(const std::string &url,
+                        const std::string &title,
+                        const std::string &artist,
+                        int duration,
+                        LyricMatch &best)
+{
+    return select_lrclib_search_payload(get_text(url), title, artist, duration, best);
 }
 
 bool lrclib_match(const std::string &title, const std::string &artist, int duration,
@@ -2866,7 +2811,13 @@ bool lrclib_match(const std::string &title, const std::string &artist, int durat
             root.is_object() && !root.boolean("instrumental"))
         {
             const int hit_dur = (int)(root["duration"].as_double() + 0.5);
-            if (duration <= 0 || hit_dur <= 0 || std::abs(hit_dur - duration) <= 10)
+            const std::string h_title = root.str("trackName");
+            const std::string h_artist = root.str("artistName");
+            const bool meta_ok =
+                (h_title.empty() && h_artist.empty()) ||
+                title_artist_score(h_title, h_artist, ctitle, cartist) >= 0.0;
+            if (meta_ok &&
+                (duration <= 0 || hit_dur <= 0 || std::abs(hit_dur - duration) <= 10))
             {
                 if (extract_lrclib_hit(root, out) && out.synced)
                     return true;
@@ -2878,7 +2829,7 @@ bool lrclib_match(const std::string &title, const std::string &artist, int durat
     LyricMatch best = out;
     if (pick_lrclib_search("https://lrclib.net/api/search?artist_name=" +
                                url_encode(cartist) + "&track_name=" + url_encode(ctitle),
-                           ctitle, cartist, duration, false, best) &&
+                           ctitle, cartist, duration, best) &&
         best.has_words)
     {
         out = std::move(best);
@@ -2892,7 +2843,7 @@ bool lrclib_match(const std::string &title, const std::string &artist, int durat
         LyricMatch q_best;
         if (pick_lrclib_search("https://lrclib.net/api/search?q=" +
                                    url_encode(ctitle + " " + q_artist),
-                               ctitle, q_artist, duration, true, q_best))
+                               ctitle, q_artist, duration, q_best))
         {
             if (q_best.has_words || (q_best.synced && !best.synced) || best.lines.empty())
                 best = std::move(q_best);
@@ -2906,14 +2857,13 @@ bool lrclib_match(const std::string &title, const std::string &artist, int durat
     return false;
 }
 
-bool simpmusic_match(const std::string &video_id, int duration, LyricMatch &out)
+bool parse_simpmusic_payload(const std::string &body,
+                             const std::string &title,
+                             const std::string &artist,
+                             int duration,
+                             LyricMatch &out)
 {
     out = LyricMatch{};
-    if (video_id.empty())
-        return false;
-    const std::string body = get_text(
-        "https://api-lyrics.simpmusic.org/v1/" + url_encode(video_id),
-        nullptr, "SimpMusicLyrics/1.0");
     if (body.empty())
         return false;
     jsonv::Value root;
@@ -2957,38 +2907,53 @@ bool simpmusic_match(const std::string &video_id, int duration, LyricMatch &out)
     {
         const jsonv::Value &item = data.at(i);
         const int item_dur = (int)item["durationSeconds"].as_int();
-        if (duration > 0 && item_dur > 0 && std::abs(item_dur - duration) > 12)
+        if (duration > 0 && item_dur > 0 && std::abs(item_dur - duration) > 10)
             continue;
+        const long long vote = item["vote"].as_int();
+        if (vote < 0)
+            continue;
+
+        double ta_score = 0.0;
+        const std::string item_title = item.str("songTitle");
+        const std::string item_artist = item.str("artistName");
+        if (!title.empty() && (!item_title.empty() || !item_artist.empty()))
+        {
+            ta_score = title_artist_score(item_title, item_artist, title, artist);
+            if (ta_score < 0.0)
+                continue;
+        }
+
         const std::string rich = item.str("richSyncLyrics");
         const std::string synced = item.str("syncedLyrics");
         const std::string plain = item.str("plainLyric");
 
         LyricMatch cand;
-        double score = 0.0;
+        double score = ta_score + (vote > 0 ? std::min<double>((double)vote * 5.0, 25.0) : 0.0);
         if (!rich.empty())
         {
             cand.lines = parse_rich_lrc(strip_credit(rich));
             cand.synced = has_any_sync(cand.lines);
             cand.has_words = has_any_words(cand.lines);
-            score = cand.has_words ? 100.0 : (cand.synced ? 50.0 : 10.0);
+            score += cand.has_words ? 100.0 : (cand.synced ? 50.0 : 10.0);
         }
         if (cand.lines.empty() && !synced.empty())
         {
             cand.lines = parse_rich_lrc(strip_credit(synced));
             cand.synced = has_any_sync(cand.lines);
             cand.has_words = has_any_words(cand.lines);
-            score = cand.synced ? 50.0 : 10.0;
+            score += cand.synced ? 50.0 : 10.0;
         }
         if (cand.lines.empty() && !plain.empty())
         {
             cand.lines = parse_plain_or_lrc_lines(strip_credit(plain));
             cand.synced = false;
-            score = 5.0;
+            score += 5.0;
         }
         if (cand.lines.empty())
             continue;
         if (duration > 0 && item_dur > 0)
             score += std::max(0.0, 20.0 - std::abs(item_dur - duration));
+        cand.low_confidence = (vote <= 0);
         if (!found || score > best_score)
         {
             cand.source = "SimpMusic";
@@ -2998,6 +2963,21 @@ bool simpmusic_match(const std::string &video_id, int duration, LyricMatch &out)
         }
     }
     return found;
+}
+
+bool simpmusic_match(const std::string &video_id,
+                     const std::string &title,
+                     const std::string &artist,
+                     int duration,
+                     LyricMatch &out)
+{
+    out = LyricMatch{};
+    if (video_id.empty())
+        return false;
+    const std::string body = get_text(
+        "https://api-lyrics.simpmusic.org/v1/" + url_encode(video_id),
+        nullptr, "SimpMusicLyrics/1.0");
+    return parse_simpmusic_payload(body, title, artist, duration, out);
 }
 
 bool lrc_red_match(const std::string &title, const std::string &artist, int duration,
@@ -4103,7 +4083,7 @@ std::string finalize_lyrics_lines(std::vector<LyricLine> &lines,
             translation_state = applied ? "done" : "not_needed";
     }
     return serialize_lyrics_json(lines, source, language, translation_state,
-                                 skip_translate ? std::string() : target, 7);
+                                 skip_translate ? std::string() : target, 8);
 }
 
 bool parse_unison_reply(const std::string &body, LyricMatch &out)
@@ -5086,6 +5066,75 @@ std::vector<LyricLine> parse_lrclib_yaml(const std::string &yaml,
     return cleaned;
 }
 
+double title_artist_score(const std::string &cand_title,
+                          const std::string &cand_artist,
+                          const std::string &want_title,
+                          const std::string &want_artist)
+{
+    const std::string ct = ascii_lower(clean_song_title(cand_title, cand_artist));
+    const std::string wt = ascii_lower(clean_song_title(want_title, want_artist));
+    if (wt.empty())
+        return 0.0;
+    if (ct.empty())
+        return -100.0;
+
+    double score = 0.0;
+    if (ct == wt)
+        score += 60.0;
+    else if (ct.find(wt) != std::string::npos || wt.find(ct) != std::string::npos)
+        score += 35.0;
+    else
+    {
+        // Word overlap ratio.
+        std::vector<std::string> wwords;
+        for (std::size_t i = 0; i < wt.size();)
+        {
+            while (i < wt.size() && !std::isalnum((unsigned char)wt[i]))
+                ++i;
+            std::size_t j = i;
+            while (j < wt.size() && std::isalnum((unsigned char)wt[j]))
+                ++j;
+            if (j > i)
+                wwords.push_back(wt.substr(i, j - i));
+            i = j;
+        }
+        int matched = 0;
+        for (const std::string &w : wwords)
+            if (contains_word_ci(ct, w))
+                ++matched;
+        if (wwords.empty() || matched == 0)
+            return -100.0;
+        score += 30.0 * ((double)matched / (double)wwords.size());
+    }
+
+    // Disqualify mismatched live / remix / acoustic / karaoke edits unless wanted.
+    const std::string raw_ct = ascii_lower(cand_title);
+    const std::string raw_wt = ascii_lower(want_title);
+    static const char *kQualifiers[] = {"live", "remix", "acoustic", "karaoke", "instrumental", "sped up", "slowed"};
+    for (const char *q : kQualifiers)
+    {
+        const bool cand_has = contains_word_ci(raw_ct, q);
+        const bool want_has = contains_word_ci(raw_wt, q);
+        if (cand_has && !want_has)
+            score -= 50.0;
+    }
+
+    const std::string ca = ascii_lower(clean_artist_name(cand_artist));
+    const std::string wa = ascii_lower(clean_artist_name(want_artist));
+    const std::string pa = ascii_lower(primary_artist(want_artist));
+    if (!wa.empty() && !ca.empty())
+    {
+        if (ca == wa || (!pa.empty() && ca == pa))
+            score += 40.0;
+        else if (ca.find(wa) != std::string::npos || wa.find(ca) != std::string::npos ||
+                 (!pa.empty() && ca.find(pa) != std::string::npos))
+            score += 25.0;
+        else
+            score -= 70.0;
+    }
+    return score;
+}
+
 std::string parse_ytm_lyrics_json(const std::string &ytm_response_json)
 {
     std::vector<LyricLine> lines;
@@ -5093,7 +5142,29 @@ std::string parse_ytm_lyrics_json(const std::string &ytm_response_json)
     bool synced = false;
     if (!parse_ytm_lyrics_lines(ytm_response_json, lines, source, synced))
         return {};
-    return serialize_lyrics_json(lines, source, "", "not_needed", "", 7);
+    return serialize_lyrics_json(lines, source, "", "not_needed", "", 8);
+}
+
+std::string parse_simpmusic_lyrics_json(const std::string &simpmusic_response_json,
+                                        const std::string &title,
+                                        const std::string &artist,
+                                        int duration)
+{
+    LyricMatch m;
+    if (!parse_simpmusic_payload(simpmusic_response_json, title, artist, duration, m))
+        return {};
+    return serialize_lyrics_json(m.lines, m.source, m.language, "not_needed", "", 8);
+}
+
+std::string parse_lrclib_search_json(const std::string &lrclib_array_json,
+                                     const std::string &title,
+                                     const std::string &artist,
+                                     int duration)
+{
+    LyricMatch m;
+    if (!select_lrclib_search_payload(lrclib_array_json, title, artist, duration, m))
+        return {};
+    return serialize_lyrics_json(m.lines, m.source, m.language, "not_needed", "", 8);
 }
 
 bool lyrics(const std::string &video_id, const std::string &target_lang,
@@ -5191,6 +5262,7 @@ bool lyrics(const std::string &video_id, const std::string &target_lang,
     };
 
     LyricMatch cand;
+    LyricMatch simpmusic_fallback;
     // 1. Unison (?v= then metadata-only fallback without v=)
     if (unison_match(video_id, query_title, query_artist, seed.duration, cand) &&
         consider(cand))
@@ -5207,15 +5279,7 @@ bool lyrics(const std::string &video_id, const std::string &target_lang,
                                      best_synced.language, target_lang);
         return true;
     }
-    // 3. SimpMusic (videoId-based richSyncLyrics / syncedLyrics / plainLyric)
-    if (simpmusic_match(video_id, seed.duration, cand) &&
-        consider(cand))
-    {
-        json = finalize_lyrics_lines(best_synced.lines, best_synced.source,
-                                     best_synced.language, target_lang);
-        return true;
-    }
-    // 4. LRCLIB (duration-matched + lyricsfile word-sync + q= search)
+    // 3. LRCLIB (duration-matched + lyricsfile word-sync + q= search)
     if (lrclib_match(query_title, query_artist, seed.duration, cand) &&
         consider(cand))
     {
@@ -5223,10 +5287,38 @@ bool lyrics(const std::string &video_id, const std::string &target_lang,
                                      best_synced.language, target_lang);
         return true;
     }
+    // 4. SimpMusic (validated by title/artist/duration; vote <= 0 only used if
+    //    neither LRCLIB nor YouTube Music already has synced lyrics)
+    if (simpmusic_match(video_id, query_title, query_artist, seed.duration, cand))
+    {
+        if (!cand.low_confidence)
+        {
+            if (consider(cand))
+            {
+                json = finalize_lyrics_lines(best_synced.lines, best_synced.source,
+                                             best_synced.language, target_lang);
+                return true;
+            }
+        }
+        else if (!best_synced.synced)
+        {
+            simpmusic_fallback = std::move(cand);
+        }
+        cand = LyricMatch{};
+    }
     // 5. YouTube Music timed / plain lyrics (only if no synced result yet, or no plain yet)
     if (!best_synced.synced && ytm_timed_match(lyrics_browse_id, cand))
     {
         consider(cand);
+    }
+    // Promote unvoted SimpMusic (vote <= 0) only if neither LRCLIB nor YTM yielded synced lyrics.
+    if (!best_synced.synced && simpmusic_fallback.synced)
+    {
+        best_synced = std::move(simpmusic_fallback);
+    }
+    else if (!best_synced.synced && best_plain.lines.empty() && !simpmusic_fallback.lines.empty())
+    {
+        best_plain = std::move(simpmusic_fallback);
     }
     // 6. lyrics.ovh plain fallback
     if (!best_synced.synced && best_plain.lines.empty() &&

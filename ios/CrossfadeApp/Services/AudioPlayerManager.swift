@@ -113,6 +113,7 @@ final class AudioPlayerManager: ObservableObject {
     private var retriedTrackIds: Set<String> = []
     private var pendingStreamToCache: (videoId: String, stream: StreamInfo)?
     private var isSeeking: Bool = false
+    private var hlsAssetURLs: Set<URL> = []
 
     weak var library: LibraryStore?
 
@@ -606,7 +607,9 @@ final class AudioPlayerManager: ObservableObject {
                     }
                 }
             }
-            return AVPlayerItem(asset: asset)
+            let item = AVPlayerItem(asset: asset)
+            item.audioMix = await EQEngine.shared.makeAudioMix(for: asset)
+            return item
         }
 
         let stream: StreamInfo
@@ -641,9 +644,28 @@ final class AudioPlayerManager: ObservableObject {
             ]
         ]
         let asset = AVURLAsset(url: remoteURL, options: options)
+        if stream.hls {
+            hlsAssetURLs.insert(remoteURL)
+        }
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 12.0
         return item
+    }
+
+    private func attachEQIfNeeded(to item: AVPlayerItem) {
+        guard item.audioMix == nil else { return }
+        if let urlAsset = item.asset as? AVURLAsset, hlsAssetURLs.contains(urlAsset.url) {
+            return
+        }
+        let asset = item.asset
+        Task {
+            guard let mix = await EQEngine.shared.makeAudioMix(for: asset) else { return }
+            await MainActor.run {
+                if item.status != .failed && item.audioMix == nil {
+                    item.audioMix = mix
+                }
+            }
+        }
     }
 
     private func activatePlayerItem(
@@ -700,6 +722,7 @@ final class AudioPlayerManager: ObservableObject {
                     self.isBuffering = false
                     self.playbackError = nil
                     self.retriedTrackIds.remove(track.id)
+                    self.attachEQIfNeeded(to: observedItem)
                     self.updateNowPlayingInfo()
                     self.prefetchUpcomingTrackIfNeeded()
                     if let pending = self.pendingStreamToCache, pending.videoId == track.id {
@@ -722,6 +745,7 @@ final class AudioPlayerManager: ObservableObject {
         }
         if item.status == .readyToPlay {
             isBuffering = false
+            attachEQIfNeeded(to: item)
             prefetchUpcomingTrackIfNeeded()
         }
         isPlaying = true
@@ -880,6 +904,7 @@ final class AudioPlayerManager: ObservableObject {
                 idlePlayer.pause()
                 idlePlayer.volume = 0.0
                 idlePlayer.replaceCurrentItem(with: item)
+                self.attachEQIfNeeded(to: item)
                 self.preloadedSlotItem = (targetSlot, nextTrack.id, item)
             }
 
