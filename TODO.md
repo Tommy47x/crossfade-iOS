@@ -18,3 +18,4 @@
 - [ ] **Storage Breakdown in Settings**: Display separate disk usage for stream cache vs. offline downloaded tracks, with independent clear buttons.
 - [ ] **Playback Speed Control (`0.75x – 1.5x`)**: Quick speed toggle in Now Playing.
 - [ ] **AirPlay / Audio Output Route Picker**: Native `AVRoutePickerView` button in Now Playing for instant AirPods / speaker switching.
+- [ ] **CarPlay Support** *(Low Priority)*: Native CarPlay interface for Recent, Liked Songs, and Queue controls.
