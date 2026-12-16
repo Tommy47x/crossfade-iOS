@@ -23,7 +23,7 @@ struct MainTabView: View {
 
                 LibraryView()
                     .tabItem {
-                        Label("Library", systemImage: "square.stack.fill")
+                        Label("Library", systemImage: "square.stack")
                     }
                     .tag(2)
 
@@ -119,7 +119,7 @@ struct MiniPlayerBar: View {
                             .foregroundColor(
                                 library.isLiked(track) ? accentPrimary : .white.opacity(0.75)
                             )
-                            .frame(width: 34, height: 34)
+                            .frame(width: 44, height: 44)
                     }
 
                     Button {
@@ -135,7 +135,7 @@ struct MiniPlayerBar: View {
                                     .foregroundColor(.white)
                             }
                         }
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
                     }
 
                     Button {
@@ -144,7 +144,7 @@ struct MiniPlayerBar: View {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.white.opacity(0.85))
-                            .frame(width: 32, height: 34)
+                            .frame(width: 44, height: 44)
                     }
                 }
                 .padding(.horizontal, 12)

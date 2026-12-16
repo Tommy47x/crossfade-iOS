@@ -87,24 +87,33 @@ struct HomeView: View {
 
     private var headerHero: some View {
         HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 20, weight: .bold))
+            HStack(spacing: 10) {
+                CrossfadeLogoMark()
+                    .frame(width: 32, height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                    )
+
+                HStack(spacing: 0) {
+                    Text("Cross")
+                        .font(.system(size: 27, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                    Text("fade")
+                        .font(.system(size: 27, weight: .medium, design: .rounded))
                         .foregroundStyle(
                             LinearGradient(
-                                colors: [library.accent.primary, library.accent.secondary],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                                colors: [.white, Color(red: 0.914, green: 0.835, blue: 1.0).opacity(0.85)],
+                                startPoint: .leading,
+                                endPoint: .trailing
                             )
                         )
-                    Text("Crossfade")
-                        .font(.system(size: 28, weight: .heavy, design: .rounded))
-                        .foregroundColor(.white)
                 }
-                Text(library.isAuthenticated ? "Personalized YouTube Music Feed" : "Explore & Stream Ad-Free")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(CrossfadeTheme.textSecondary)
+                .tracking(-0.5)
             }
 
             Spacer()
@@ -123,13 +132,21 @@ struct HomeView: View {
                     .padding(.vertical, 9)
                     .background(
                         LinearGradient(
-                            colors: [library.accent.primary, library.accent.secondary],
+                            colors: [
+                                Color(red: 0.576, green: 0.200, blue: 0.918),
+                                Color(red: 0.859, green: 0.153, blue: 0.467)
+                            ],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
                     )
-                    .foregroundColor(.black.opacity(0.9))
+                    .foregroundColor(.white)
                     .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+                    )
+                    .shadow(color: Color(red: 0.925, green: 0.282, blue: 0.600).opacity(0.30), radius: 12, x: 0, y: 4)
                 }
             }
         }
@@ -182,14 +199,19 @@ struct HomeView: View {
                         Button {
                             player.play(track: item, in: Array(library.history.prefix(25)))
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ArtworkImageView(url: item.highResArtworkURL, size: 96, cornerRadius: 12)
+                            VStack(alignment: .leading, spacing: 2) {
+                                ArtworkImageView(url: item.highResArtworkURL, size: 96, cornerRadius: 14)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                                    )
+                                    .padding(.bottom, 6)
                                 Text(item.title)
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 14, weight: .semibold))
                                     .foregroundColor(.white)
                                     .lineLimit(1)
                                 Text(item.artist)
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 12))
                                     .foregroundColor(CrossfadeTheme.textSecondary)
                                     .lineLimit(1)
                             }
@@ -216,7 +238,11 @@ struct HomeView: View {
                     player.playAll(Array(tracks.prefix(15)), shuffled: false)
                 }
                 .font(.system(size: 12, weight: .bold))
-                .foregroundColor(library.accent.primary)
+                .foregroundColor(Color(red: 0.753, green: 0.518, blue: 0.988))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.12))
+                .clipShape(Capsule())
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -227,8 +253,8 @@ struct HomeView: View {
                                 Button {
                                     player.play(track: track, in: tracks)
                                 } label: {
-                                    HStack(spacing: 10) {
-                                        ArtworkImageView(url: track.highResArtworkURL, size: 46, cornerRadius: 9)
+                                    HStack(spacing: 12) {
+                                        ArtworkImageView(url: track.highResArtworkURL, size: 48, cornerRadius: 8)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(track.title)
                                                 .font(.system(size: 14, weight: .semibold))
@@ -241,9 +267,9 @@ struct HomeView: View {
                                         }
                                         Spacer()
                                     }
-                                    .padding(8)
+                                    .padding(.vertical, 4)
                                     .frame(width: 268)
-                                    .cardSurface(cornerRadius: 12)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -297,11 +323,23 @@ struct HomeView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 48)
         } else {
-            ForEach(tracks) { track in
-                TrackRowView(track: track) {
-                    player.play(track: track, in: tracks)
+            LazyVStack(spacing: 0) {
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
+                    TrackRowView(track: track) {
+                        player.play(track: track, in: tracks)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+
+                    if idx < tracks.count - 1 {
+                        Divider()
+                            .background(Color.white.opacity(0.05))
+                            .padding(.leading, 72)
+                    }
                 }
             }
+            .padding(.vertical, 6)
+            .cardSurface(cornerRadius: 16)
 
             if let token = continuation, !token.isEmpty {
                 Button {
@@ -354,6 +392,69 @@ struct HomeView: View {
             continuation = more.continuation
         } else {
             continuation = nil
+        }
+    }
+}
+
+private struct CrossfadeLogoMark: View {
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.40),
+                            Color.clear
+                        ],
+                        center: .center,
+                        startRadius: 1,
+                        endRadius: 10
+                    )
+                )
+                .frame(width: 16, height: 16)
+                .blur(radius: 3)
+
+            // Fade-out curve (top-left -> bottom-right)
+            Path { path in
+                path.move(to: CGPoint(x: 6, y: 9))
+                path.addCurve(
+                    to: CGPoint(x: 26, y: 23),
+                    control1: CGPoint(x: 14, y: 9),
+                    control2: CGPoint(x: 18, y: 23)
+                )
+            }
+            .stroke(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.659, green: 0.333, blue: 0.969),
+                        Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.20)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+            )
+
+            // Fade-in curve (bottom-left -> top-right)
+            Path { path in
+                path.move(to: CGPoint(x: 6, y: 23))
+                path.addCurve(
+                    to: CGPoint(x: 26, y: 9),
+                    control1: CGPoint(x: 14, y: 23),
+                    control2: CGPoint(x: 18, y: 9)
+                )
+            }
+            .stroke(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.925, green: 0.282, blue: 0.600).opacity(0.20),
+                        Color(red: 0.925, green: 0.282, blue: 0.600)
+                    ],
+                    startPoint: .bottomLeading,
+                    endPoint: .topTrailing
+                ),
+                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+            )
         }
     }
 }
