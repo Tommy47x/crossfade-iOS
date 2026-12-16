@@ -368,15 +368,22 @@ struct HomeView: View {
 
         do {
             async let homeTask = CoreBridge.shared.fetchHome(limit: 36)
-            let seedTrack = library.history.max {
-                (library.playCounts[$0.id] ?? 0) < (library.playCounts[$1.id] ?? 0)
-            } ?? library.history.first
-            let radioTracks: [Track]
-            if let seed = seedTrack, !seed.id.isEmpty,
-               let radio = try? await CoreBridge.shared.fetchRadio(videoId: seed.id) {
-                radioTracks = Array(radio.prefix(8))
-            } else {
-                radioTracks = []
+            let topSeeds = Array(
+                library.history
+                    .sorted { (library.playCounts[$0.id] ?? 0) > (library.playCounts[$1.id] ?? 0) }
+                    .prefix(5)
+            )
+            let radioTracks: [Track] = await withTaskGroup(of: [Track].self) { group in
+                for seed in topSeeds where !seed.id.isEmpty {
+                    group.addTask {
+                        (try? await CoreBridge.shared.fetchRadio(videoId: seed.id)) ?? []
+                    }
+                }
+                var collected: [Track] = []
+                for await batch in group {
+                    collected.append(contentsOf: batch.prefix(3))
+                }
+                return collected
             }
             let feed = try await homeTask
             var seen = Set<String>()
