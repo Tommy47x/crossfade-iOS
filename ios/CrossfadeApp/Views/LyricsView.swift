@@ -332,6 +332,22 @@ private struct SyncedLyricsScrollContainer: View {
         return t >= (line.startTimeSec - Self.lookaheadSec) && t <= (line.endTimeSec + 0.08)
     }
 
+    private static func isInstrumentalMarker(_ raw: String) -> Bool {
+        let trimmed = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if trimmed.isEmpty { return false }
+        let stripped = trimmed
+            .trimmingCharacters(in: CharacterSet(charactersIn: "[]()♪♫🎵🎶🎼•.- "))
+        return stripped.isEmpty
+            || stripped == "music"
+            || stripped == "muzica"
+            || stripped == "muzică"
+            || stripped == "instrumental"
+            || stripped == "interlude"
+            || stripped == "solo"
+    }
+
     var body: some View {
         let activeIdx = primaryActiveIndex
         ScrollViewReader { proxy in
@@ -339,27 +355,90 @@ private struct SyncedLyricsScrollContainer: View {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     Color.clear.frame(height: 22)
 
-                    ForEach(payload.lines) { line in
-                        let active = isLineActive(line, primaryIdx: activeIdx)
-                        LyricLineRow(
-                            line: line,
-                            alignment: lineAlignments[line.index] ?? .leading,
-                            hasMultipleSingers: hasMultipleSingers,
-                            isSyncedPayload: payload.synced,
-                            isActive: active,
-                            isPast: activeIdx.map { line.index < $0 } ?? false,
-                            showTranslations: showTranslations,
-                            mainFontSize: mainFontSize,
+                    if payload.synced, let firstLine = payload.lines.first,
+                       firstLine.startTimeSec >= 3.0,
+                       progress.currentTime < firstLine.startTimeSec {
+                        InstrumentalWaitRingView(
+                            startSec: 0,
+                            endSec: firstLine.startTimeSec,
                             accentPrimary: accentPrimary,
                             accentSecondary: accentSecondary,
-                            fallbackTime: progress.currentTime,
+                            alignment: lineAlignments[firstLine.index] ?? .leading,
                             isPlaying: player.isPlaying,
+                            fallbackTime: progress.currentTime,
                             preciseTimeProvider: { player.precisePlaybackTime }
                         )
-                        .id(line.index)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            onTapLine(line)
+                        .id("intro-wait")
+                    }
+
+                    ForEach(Array(payload.lines.enumerated()), id: \.element.id) { idx, line in
+                        let active = isLineActive(line, primaryIdx: activeIdx)
+                        let nextLine: LyricLine? = (idx + 1 < payload.lines.count) ? payload.lines[idx + 1] : nil
+                        let lineAlign = lineAlignments[line.index] ?? .leading
+
+                        if payload.synced && Self.isInstrumentalMarker(line.displayMainText),
+                           let next = nextLine, next.startTimeSec > line.startTimeSec {
+                            if active {
+                                InstrumentalWaitRingView(
+                                    startSec: line.startTimeSec,
+                                    endSec: next.startTimeSec,
+                                    accentPrimary: accentPrimary,
+                                    accentSecondary: accentSecondary,
+                                    alignment: lineAlign,
+                                    isPlaying: player.isPlaying,
+                                    fallbackTime: progress.currentTime,
+                                    preciseTimeProvider: { player.precisePlaybackTime }
+                                )
+                                .id(line.index)
+                            } else {
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.28))
+                                    .frame(maxWidth: .infinity, alignment: lineAlign.frameAlignment)
+                                    .padding(.vertical, 6)
+                                    .id(line.index)
+                                    .onTapGesture { onTapLine(line) }
+                            }
+                        } else {
+                            LyricLineRow(
+                                line: line,
+                                alignment: lineAlign,
+                                hasMultipleSingers: hasMultipleSingers,
+                                isSyncedPayload: payload.synced,
+                                isActive: active,
+                                isPast: activeIdx.map { line.index < $0 } ?? false,
+                                showTranslations: showTranslations,
+                                mainFontSize: mainFontSize,
+                                accentPrimary: accentPrimary,
+                                accentSecondary: accentSecondary,
+                                fallbackTime: progress.currentTime,
+                                isPlaying: player.isPlaying,
+                                preciseTimeProvider: { player.precisePlaybackTime }
+                            )
+                            .id(line.index)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                onTapLine(line)
+                            }
+
+                            if payload.synced, let next = nextLine,
+                               !Self.isInstrumentalMarker(next.displayMainText),
+                               line.endTimeSec > line.startTimeSec,
+                               (next.startTimeSec - line.endTimeSec) >= 5.0,
+                               progress.currentTime >= line.endTimeSec,
+                               progress.currentTime < next.startTimeSec {
+                                InstrumentalWaitRingView(
+                                    startSec: line.endTimeSec,
+                                    endSec: next.startTimeSec,
+                                    accentPrimary: accentPrimary,
+                                    accentSecondary: accentSecondary,
+                                    alignment: lineAlignments[next.index] ?? .leading,
+                                    isPlaying: player.isPlaying,
+                                    fallbackTime: progress.currentTime,
+                                    preciseTimeProvider: { player.precisePlaybackTime }
+                                )
+                                .id("gap-\(line.index)")
+                            }
                         }
                     }
 
@@ -831,6 +910,59 @@ private struct WordFlowLayout: Layout {
                 currentX += item.size.width + item.trailingSpace
             }
             currentY += row.height + lineSpacing
+        }
+    }
+}
+
+// MARK: - Clockwise Instrumental / Interlude Wait Ring
+
+private struct InstrumentalWaitRingView: View {
+    let startSec: Double
+    let endSec: Double
+    let accentPrimary: Color
+    let accentSecondary: Color
+    let alignment: LyricAlignment
+    let isPlaying: Bool
+    let fallbackTime: Double
+    let preciseTimeProvider: () -> Double
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { _ in
+            let now = isPlaying ? preciseTimeProvider() : fallbackTime
+            let total = max(0.5, endSec - startSec)
+            let fraction = min(1.0, max(0.0, (now - startSec) / total))
+
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.14), lineWidth: 3.5)
+                        .frame(width: 34, height: 34)
+
+                    Circle()
+                        .trim(from: 0, to: fraction)
+                        .stroke(
+                            AngularGradient(
+                                colors: [accentPrimary, accentSecondary, accentPrimary],
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 34, height: 34)
+                        .shadow(color: accentPrimary.opacity(0.55), radius: 6)
+
+                    Image(systemName: "music.note")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(accentPrimary)
+                        .scaleEffect(0.92 + 0.12 * sin(now * 3.5))
+                }
+
+                Text("Instrumental")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.55))
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
         }
     }
 }
