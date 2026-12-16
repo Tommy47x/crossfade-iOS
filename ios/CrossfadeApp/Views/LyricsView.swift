@@ -424,7 +424,7 @@ private struct SyncedLyricsScrollContainer: View {
                             if payload.synced, let next = nextLine,
                                !Self.isInstrumentalMarker(next.displayMainText),
                                line.endTimeSec > line.startTimeSec,
-                               (next.startTimeSec - line.endTimeSec) >= 5.0,
+                               (next.startTimeSec - line.endTimeSec) >= 3.0,
                                progress.currentTime >= line.endTimeSec,
                                progress.currentTime < next.startTimeSec {
                                 InstrumentalWaitRingView(
@@ -932,37 +932,53 @@ private struct InstrumentalWaitRingView: View {
             let total = max(0.5, endSec - startSec)
             let fraction = min(1.0, max(0.0, (now - startSec) / total))
 
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .stroke(Color.white.opacity(0.14), lineWidth: 3.5)
-                        .frame(width: 34, height: 34)
+            // Reactive beat-like pulse during wait + shrink-and-explode finish at >= 92%
+            let pulse = 1.0 + 0.08 * sin(now * 6.2) + 0.04 * cos(now * 11.4)
+            let remaining = endSec - now
+            let finishProgress: Double = remaining <= 0.35 ? min(1.0, max(0.0, (0.35 - remaining) / 0.35)) : 0.0
+            let finishScale: CGFloat = finishProgress > 0
+                ? (finishProgress < 0.35 ? 1.0 + 0.25 * (finishProgress / 0.35) : max(0.05, 1.25 * (1.0 - (finishProgress - 0.35) / 0.65)))
+                : pulse
+            let finishOpacity: Double = finishProgress > 0.35 ? max(0.0, 1.0 - (finishProgress - 0.35) / 0.65) : 1.0
 
+            ZStack {
+                if finishProgress > 0.05 {
                     Circle()
-                        .trim(from: 0, to: fraction)
-                        .stroke(
-                            AngularGradient(
-                                colors: [accentPrimary, accentSecondary, accentPrimary],
-                                center: .center
-                            ),
-                            style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .frame(width: 34, height: 34)
-                        .shadow(color: accentPrimary.opacity(0.55), radius: 6)
-
-                    Image(systemName: "music.note")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(accentPrimary)
-                        .scaleEffect(0.92 + 0.12 * sin(now * 3.5))
+                        .stroke(accentSecondary.opacity(0.65 * (1.0 - finishProgress)), lineWidth: 2.5)
+                        .frame(width: 42 + 28 * finishProgress, height: 42 + 28 * finishProgress)
                 }
 
-                Text("Instrumental")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.55))
+                Circle()
+                    .fill(accentPrimary.opacity(0.16 + 0.10 * sin(now * 6.2)))
+                    .frame(width: 44, height: 44)
+                    .blur(radius: 8)
+
+                Circle()
+                    .stroke(Color.white.opacity(0.14), lineWidth: 3.8)
+                    .frame(width: 42, height: 42)
+
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(
+                        AngularGradient(
+                            colors: [accentPrimary, accentSecondary, accentPrimary],
+                            center: .center
+                        ),
+                        style: StrokeStyle(lineWidth: 3.8, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 42, height: 42)
+                    .shadow(color: accentPrimary.opacity(0.65), radius: 8)
+
+                Image(systemName: "music.note")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(accentPrimary)
+                    .scaleEffect(0.92 + 0.16 * sin(now * 6.2))
             }
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+            .scaleEffect(finishScale)
+            .opacity(finishOpacity)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 }
