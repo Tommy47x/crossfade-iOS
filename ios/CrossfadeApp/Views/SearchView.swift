@@ -213,46 +213,65 @@ struct SearchView: View {
 
     @ViewBuilder
     private func suggestionsContent(_ sugg: SuggestResponse) -> some View {
-        if !sugg.queries.isEmpty {
-            Text("Suggestions")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundColor(CrossfadeTheme.textMuted)
-                .padding(.top, 4)
-
-            ForEach(sugg.queries) { sq in
-                Button {
-                    query = sq.text
-                    isSearchFocused = false
-                    Task { await performSearch(sq.text) }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: sq.history ? "clock.arrow.circlepath" : "magnifyingglass")
-                            .foregroundColor(CrossfadeTheme.textSecondary)
-                        Text(sq.text)
-                            .font(.system(size: 15))
-                            .foregroundColor(.white)
-                        Spacer()
-                        Image(systemName: "arrow.up.left")
-                            .font(.system(size: 12))
-                            .foregroundColor(CrossfadeTheme.textMuted)
-                    }
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 12)
-                    .cardSurface(cornerRadius: 12)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-
         if !sugg.items.isEmpty {
             Text("Direct Matches")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundColor(CrossfadeTheme.textMuted)
-                .padding(.top, 6)
+                .padding(.top, 4)
 
-            ForEach(sugg.items) { item in
-                suggestionItemRow(item)
+            VStack(spacing: 0) {
+                ForEach(Array(sugg.items.enumerated()), id: \.element.id) { idx, item in
+                    suggestionItemRow(item)
+                    if idx < sugg.items.count - 1 {
+                        Divider()
+                            .background(Color.white.opacity(0.05))
+                            .padding(.leading, 70)
+                    }
+                }
             }
+            .padding(.vertical, 4)
+            .cardSurface(cornerRadius: 16)
+        }
+
+        if !sugg.queries.isEmpty {
+            Text("Suggestions")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(CrossfadeTheme.textMuted)
+                .padding(.top, 8)
+
+            VStack(spacing: 0) {
+                ForEach(Array(sugg.queries.enumerated()), id: \.element.id) { idx, sq in
+                    Button {
+                        query = sq.text
+                        isSearchFocused = false
+                        Task { await performSearch(sq.text) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: sq.history ? "clock.arrow.circlepath" : "magnifyingglass")
+                                .foregroundColor(CrossfadeTheme.textSecondary)
+                            Text(sq.text)
+                                .font(.system(size: 15))
+                                .foregroundColor(.white)
+                            Spacer()
+                            Image(systemName: "arrow.up.left")
+                                .font(.system(size: 12))
+                                .foregroundColor(CrossfadeTheme.textMuted)
+                        }
+                        .padding(.vertical, 11)
+                        .padding(.horizontal, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if idx < sugg.queries.count - 1 {
+                        Divider()
+                            .background(Color.white.opacity(0.05))
+                            .padding(.leading, 42)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            .cardSurface(cornerRadius: 16)
         }
     }
 
