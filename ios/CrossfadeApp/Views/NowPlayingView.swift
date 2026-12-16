@@ -237,6 +237,20 @@ struct NowPlayingView: View {
                     .shadow(color: accentPrimary.opacity(0.32), radius: 24, x: 0, y: 12)
                     .scaleEffect(player.isPlaying ? 1.0 : 0.94)
                     .animation(.spring(response: 0.4, dampingFraction: 0.75), value: player.isPlaying)
+                    .contextMenu {
+                        if let url = URL(string: "https://music.youtube.com/watch?v=\(track.id)"), !track.id.isEmpty {
+                            Button {
+                                UIPasteboard.general.string = url.absoluteString
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            } label: {
+                                Label("Copy Link", systemImage: "doc.on.doc")
+                            }
+
+                            ShareLink(item: url) {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                            }
+                        }
+                    }
 
                     Spacer(minLength: 4)
 

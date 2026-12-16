@@ -13,7 +13,7 @@
 *(Skipped per user request: Local Playlists & Import/Export, Interactive Live Activity / Dynamic Island.)*
 
 ## Planned Features (v2.4+)
-- [ ] **Long-Press Context Menu (Copy Link & Share)**: Long-pressing any track row or cover art in Home, Search, Library, and Now Playing opens a context menu with **Copy YouTube Music Link**, **Share**, **Play Next**, and **Go to Artist**.
+- [x] **Long-Press Context Menu (Copy Link & Share)**: Long-pressing any track row or cover art in Home, Search, Library, and Now Playing opens a context menu with **Copy YouTube Music Link**, **Share**, **Play Next**, and **Go to Artist**.
 - [ ] **Haptic Feedback Polish**: Subtle tactile feedback on Play/Pause, Like, EQ preset changes, and lyric tap-to-seek.
 - [ ] **Storage Breakdown in Settings**: Display separate disk usage for stream cache vs. offline downloaded tracks, with independent clear buttons.
 - [ ] **Playback Speed Control (`0.75x – 1.5x`)**: Quick speed toggle in Now Playing.

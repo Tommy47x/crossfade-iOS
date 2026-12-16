@@ -337,6 +337,7 @@ struct TrackRowView: View {
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
+        .contextMenu { trackMenuItems }
         .sheet(isPresented: $showPlaylistPicker) {
             AddToPlaylistSheet(track: track)
         }
@@ -367,6 +368,19 @@ struct TrackRowView: View {
             player.startRadio(from: track)
         } label: {
             Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
+        }
+
+        if let url = URL(string: "https://music.youtube.com/watch?v=\(track.id)"), !track.id.isEmpty {
+            Button {
+                UIPasteboard.general.string = url.absoluteString
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            } label: {
+                Label("Copy Link", systemImage: "doc.on.doc")
+            }
+
+            ShareLink(item: url) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
         }
 
         Divider()
