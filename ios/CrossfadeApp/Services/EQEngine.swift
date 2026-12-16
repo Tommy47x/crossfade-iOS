@@ -149,14 +149,14 @@ final class EQEngine: ObservableObject {
             process: eqTapProcess
         )
 
-        var tapOut: Unmanaged<MTAudioProcessingTap>?
+        var tapOut: MTAudioProcessingTap?
         let status = MTAudioProcessingTapCreate(
             kCFAllocatorDefault,
             &callbacks,
             kMTAudioProcessingTapCreationFlag_PostEffects,
             &tapOut
         )
-        guard status == noErr, let tap = tapOut?.takeRetainedValue() else {
+        guard status == noErr, let tap = tapOut else {
             Unmanaged<EQTapContext>.fromOpaque(clientInfo).release()
             return nil
         }
