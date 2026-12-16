@@ -975,8 +975,8 @@ final class AudioPlayerManager: ObservableObject {
         if loadArtwork, let artURL = track.highResArtworkURL {
             if let memImg = ArtworkCache.shared.image(for: artURL) {
                 ArtworkPaletteExtractor.shared.update(for: track.id, image: memImg)
-            }
-            if artworkCache[track.id] == nil {
+            } else {
+                ArtworkPaletteExtractor.shared.update(for: track.id, image: nil)
                 let trackId = track.id
                 Task.detached(priority: .utility) {
                     guard let (data, _) = try? await ArtworkCache.imageSession.data(from: artURL),

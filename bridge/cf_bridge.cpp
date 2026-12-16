@@ -345,7 +345,8 @@ char *cf_lyrics(const char *video_id, const char *target_lang)
             payload.find("\"version\":4") != std::string::npos ||
             payload.find("\"version\":5") != std::string::npos ||
             payload.find("\"version\":6") != std::string::npos ||
-            payload.find("\"version\":7") != std::string::npos)
+            payload.find("\"version\":7") != std::string::npos ||
+            payload.find("\"version\":8") != std::string::npos)
             return true;
         return false;
     };

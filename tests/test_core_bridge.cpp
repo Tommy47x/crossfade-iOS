@@ -306,7 +306,7 @@ void test_ttml_nested_spans_and_bg_vocals()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(json, root, err));
-    CHECK(root["version"].as_int() == 8);
+    CHECK(root["version"].as_int() == 9);
     CHECK(root.boolean("synced"));
     CHECK(root["lines"].size() == 4);
     CHECK(root["lines"].at(0).boolean("is_background"));
@@ -417,7 +417,7 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
 
     // Seed a clean v8 Unison entry with bg_text/bg_words/agent; cf_lyrics must serve it from cache.
     const std::string clean_v8 =
-        R"({"version":8,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","agent":"v1","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
+        R"({"version":9,"synced":true,"source":"Unison","language":"en","translation_state":"not_needed","translation_lang":"en","lines":[{"t":10.25,"end":14.5,"text":"Main","agent":"v1","bg_text":"echo","words":[{"s":10250,"e":12000,"text":"Main"}],"bg_words":[{"s":12200,"e":14500,"text":"echo"}]}]})";
     CHECK(core_cache::put("lyrics", "v8Clean1234:en", clean_v8));
     char *clean_res = cf_lyrics("v8Clean1234", "en");
     CHECK(clean_res != nullptr);
@@ -427,7 +427,7 @@ void test_lyrics_cache_invalidation_for_leaked_spans()
         std::string err;
         CHECK(jsonv::Value::parse(clean_res, env, err));
         CHECK(env.boolean("ok"));
-        CHECK(env["data"]["version"].as_int() == 8);
+        CHECK(env["data"]["version"].as_int() == 9);
         CHECK(env["data"]["lines"].at(0).str("agent") == "v1");
         CHECK(env["data"]["lines"].at(0).str("bg_text") == "echo");
         CHECK(env["data"]["lines"].at(0)["bg_words"].size() == 1);
@@ -472,7 +472,7 @@ void test_ytm_string_cue_and_description_fallback()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(parsed, root, err));
-    CHECK(root["version"].as_int() == 8);
+    CHECK(root["version"].as_int() == 9);
     CHECK(root.boolean("synced"));
     CHECK(root.str("source") == "LyricFind");
     CHECK(root["lines"].size() == 2);
@@ -809,7 +809,7 @@ void test_duet_agents_ttml_and_lrc()
     jsonv::Value root;
     std::string err;
     CHECK(jsonv::Value::parse(json, root, err));
-    CHECK(root["version"].as_int() == 8);
+    CHECK(root["version"].as_int() == 9);
     CHECK(root["lines"].at(0).str("agent") == "v1");
     CHECK(root["lines"].at(1).str("agent") == "v2");
     CHECK(root["lines"].at(2).str("agent") == "v1000");
@@ -945,7 +945,7 @@ void test_strict_lyrics_matching_and_simpmusic_guards()
     jsonv::Value sroot;
     std::string err;
     CHECK(jsonv::Value::parse(simp_ok, sroot, err));
-    CHECK(sroot["version"].as_int() == 8);
+    CHECK(sroot["version"].as_int() == 9);
     CHECK(sroot["lines"].at(0).str("text") == "Wake up");
 
     // LRCLIB search: reject wrong-artist hit even with hasWordSync, select matching hit.

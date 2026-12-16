@@ -2916,11 +2916,19 @@ bool parse_simpmusic_payload(const std::string &body,
         double ta_score = 0.0;
         const std::string item_title = item.str("songTitle");
         const std::string item_artist = item.str("artistName");
-        if (!title.empty() && (!item_title.empty() || !item_artist.empty()))
+        if (!title.empty())
         {
-            ta_score = title_artist_score(item_title, item_artist, title, artist);
-            if (ta_score < 0.0)
-                continue;
+            if (item_title.empty() && item_artist.empty())
+            {
+                if (vote <= 0)
+                    continue;
+            }
+            else
+            {
+                ta_score = title_artist_score(item_title, item_artist, title, artist);
+                if (ta_score < (vote <= 0 ? 30.0 : 0.0))
+                    continue;
+            }
         }
 
         const std::string rich = item.str("richSyncLyrics");
@@ -4083,7 +4091,7 @@ std::string finalize_lyrics_lines(std::vector<LyricLine> &lines,
             translation_state = applied ? "done" : "not_needed";
     }
     return serialize_lyrics_json(lines, source, language, translation_state,
-                                 skip_translate ? std::string() : target, 8);
+                                 skip_translate ? std::string() : target, 9);
 }
 
 bool parse_unison_reply(const std::string &body, LyricMatch &out)
@@ -5142,7 +5150,7 @@ std::string parse_ytm_lyrics_json(const std::string &ytm_response_json)
     bool synced = false;
     if (!parse_ytm_lyrics_lines(ytm_response_json, lines, source, synced))
         return {};
-    return serialize_lyrics_json(lines, source, "", "not_needed", "", 8);
+    return serialize_lyrics_json(lines, source, "", "not_needed", "", 9);
 }
 
 std::string parse_simpmusic_lyrics_json(const std::string &simpmusic_response_json,
@@ -5153,7 +5161,7 @@ std::string parse_simpmusic_lyrics_json(const std::string &simpmusic_response_js
     LyricMatch m;
     if (!parse_simpmusic_payload(simpmusic_response_json, title, artist, duration, m))
         return {};
-    return serialize_lyrics_json(m.lines, m.source, m.language, "not_needed", "", 8);
+    return serialize_lyrics_json(m.lines, m.source, m.language, "not_needed", "", 9);
 }
 
 std::string parse_lrclib_search_json(const std::string &lrclib_array_json,
@@ -5164,7 +5172,7 @@ std::string parse_lrclib_search_json(const std::string &lrclib_array_json,
     LyricMatch m;
     if (!select_lrclib_search_payload(lrclib_array_json, title, artist, duration, m))
         return {};
-    return serialize_lyrics_json(m.lines, m.source, m.language, "not_needed", "", 8);
+    return serialize_lyrics_json(m.lines, m.source, m.language, "not_needed", "", 9);
 }
 
 bool lyrics(const std::string &video_id, const std::string &target_lang,
@@ -5311,8 +5319,8 @@ bool lyrics(const std::string &video_id, const std::string &target_lang,
     {
         consider(cand);
     }
-    // Promote unvoted SimpMusic (vote <= 0) only if neither LRCLIB nor YTM yielded synced lyrics.
-    if (!best_synced.synced && simpmusic_fallback.synced)
+    // Promote unvoted SimpMusic (vote <= 0) only if neither LRCLIB nor YTM yielded any lyrics.
+    if (!best_synced.synced && best_plain.lines.empty() && simpmusic_fallback.synced)
     {
         best_synced = std::move(simpmusic_fallback);
     }
