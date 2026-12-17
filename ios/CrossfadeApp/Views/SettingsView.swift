@@ -52,31 +52,7 @@ struct SettingsView: View {
                             } label: {
                                 Text("Sign Out of YouTube Music")
                             }
-                            Section("Export Logs") {
-                            Button {
-                                UIPasteboard.general.string = buildReport()
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                copiedLogs = true
-                            } label: {
-                                Label(copiedLogs ? "Copied Diagnostic Report" : "Copy Diagnostic Logs", systemImage: copiedLogs ? "checkmark.circle.fill" : "doc.on.doc")
-                                    .foregroundColor(library.accent.primary)
-                            }
-
-                            ShareLink(item: buildReport()) {
-                                Label("Share Diagnostic Logs", systemImage: "square.and.arrow.up")
-                            }
-                        }
-
-                        if !events.isEmpty {
-                            Section("Recent App Events") {
-                                ForEach(Array(events.suffix(30).reversed().enumerated()), id: \.offset) { _, line in
-                                    Text(line)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundColor(CrossfadeTheme.textSecondary)
-                                }
-                            }
-                        }
-                    } else {
+                        } else {
                             Button {
                                 showLoginSheet = true
                             } label: {
