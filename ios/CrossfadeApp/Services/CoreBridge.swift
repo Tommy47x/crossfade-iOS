@@ -1,5 +1,43 @@
 import Foundation
 
+final class DiagnosticLog: @unchecked Sendable {
+    static let shared = DiagnosticLog()
+
+    private let lock = NSLock()
+    private var entries: [String] = []
+    private let maxEntries = 150
+    private let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    private init() {}
+
+    func log(_ category: String, _ message: String) {
+        let line = "[\(formatter.string(from: Date()))] [\(category)] \(message)"
+        lock.lock()
+        entries.append(line)
+        if entries.count > maxEntries {
+            entries.removeFirst(entries.count - maxEntries)
+        }
+        lock.unlock()
+    }
+
+    func snapshot() -> [String] {
+        lock.lock()
+        let copy = entries
+        lock.unlock()
+        return copy
+    }
+
+    func clear() {
+        lock.lock()
+        entries.removeAll()
+        lock.unlock()
+    }
+}
+
 final class CoreBridge {
     static let shared = CoreBridge()
 

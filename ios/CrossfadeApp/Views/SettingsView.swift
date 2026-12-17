@@ -52,7 +52,31 @@ struct SettingsView: View {
                             } label: {
                                 Text("Sign Out of YouTube Music")
                             }
-                        } else {
+                            Section("Export Logs") {
+                            Button {
+                                UIPasteboard.general.string = buildReport()
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                copiedLogs = true
+                            } label: {
+                                Label(copiedLogs ? "Copied Diagnostic Report" : "Copy Diagnostic Logs", systemImage: copiedLogs ? "checkmark.circle.fill" : "doc.on.doc")
+                                    .foregroundColor(library.accent.primary)
+                            }
+
+                            ShareLink(item: buildReport()) {
+                                Label("Share Diagnostic Logs", systemImage: "square.and.arrow.up")
+                            }
+                        }
+
+                        if !events.isEmpty {
+                            Section("Recent App Events") {
+                                ForEach(Array(events.suffix(30).reversed().enumerated()), id: \.offset) { _, line in
+                                    Text(line)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(CrossfadeTheme.textSecondary)
+                                }
+                            }
+                        }
+                    } else {
                             Button {
                                 showLoginSheet = true
                             } label: {
@@ -236,6 +260,8 @@ struct DiagnosticsSheetView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var diag: CoreDiagnostics?
+    @State private var copiedLogs = false
+    @State private var events: [String] = DiagnosticLog.shared.snapshot()
 
     var body: some View {
         NavigationStack {
@@ -271,6 +297,30 @@ struct DiagnosticsSheetView: View {
                                 }
                             }
                         }
+                        Section("Export Logs") {
+                            Button {
+                                UIPasteboard.general.string = buildReport()
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                copiedLogs = true
+                            } label: {
+                                Label(copiedLogs ? "Copied Diagnostic Report" : "Copy Diagnostic Logs", systemImage: copiedLogs ? "checkmark.circle.fill" : "doc.on.doc")
+                                    .foregroundColor(library.accent.primary)
+                            }
+
+                            ShareLink(item: buildReport()) {
+                                Label("Share Diagnostic Logs", systemImage: "square.and.arrow.up")
+                            }
+                        }
+
+                        if !events.isEmpty {
+                            Section("Recent App Events") {
+                                ForEach(Array(events.suffix(30).reversed().enumerated()), id: \.offset) { _, line in
+                                    Text(line)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(CrossfadeTheme.textSecondary)
+                                }
+                            }
+                        }
                     } else {
                         ProgressView("Reading core state…")
                     }
@@ -286,7 +336,31 @@ struct DiagnosticsSheetView: View {
             }
             .task {
                 diag = try? await CoreBridge.shared.diagnostics()
+                events = DiagnosticLog.shared.snapshot()
             }
         }
+    }
+
+    private func buildReport() -> String {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        var lines: [String] = [
+            "=== Crossfade iOS Diagnostics ===",
+            "App: v\(ver) (\(build)) | iOS \(UIDevice.current.systemVersion) | \(UIDevice.current.model)"
+        ]
+        if let d = diag {
+            lines.append("Core: auth=\(d.authenticated) session=\(d.sessionValid)(\(d.sessionCookies)) preferAac=\(d.preferAac) cacheRows=\(d.cacheEntries)")
+            if !d.traces.isEmpty {
+                lines.append("--- InnerTube Requests ---")
+                for tr in d.traces {
+                    lines.append("\(tr.client) \(tr.ms)ms status=\(tr.status) itag=\(tr.itag) vid=\(tr.videoId) err=\(tr.error)")
+                }
+            }
+        }
+        if !events.isEmpty {
+            lines.append("--- App Events ---")
+            lines.append(contentsOf: events)
+        }
+        return lines.joined(separator: "\n")
     }
 }

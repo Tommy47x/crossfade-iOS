@@ -580,6 +580,7 @@ final class AudioPlayerManager: ObservableObject {
                 self.isBuffering = false
                 self.isPlaying = false
                 self.playbackError = error.localizedDescription
+                DiagnosticLog.shared.log("Player", "resolve failed (\(track.id)): \(error.localizedDescription)")
                 self.updateNowPlayingInfo()
             }
         }
@@ -795,6 +796,7 @@ final class AudioPlayerManager: ObservableObject {
         isBuffering = false
         isPlaying = false
         playbackError = error?.localizedDescription ?? "Stream failed to load"
+        DiagnosticLog.shared.log("Player", "item failed: \(playbackError ?? "")")
         updateNowPlayingInfo()
     }
 

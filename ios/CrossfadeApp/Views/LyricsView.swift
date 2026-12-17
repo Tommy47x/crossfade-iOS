@@ -249,6 +249,7 @@ struct LyricsView: View {
         do {
             let fetched = try await CoreBridge.shared.fetchLyrics(videoId: vid, targetLang: lang)
             guard !Task.isCancelled, track.id == vid else { return }
+            DiagnosticLog.shared.log("Lyrics", "\(track.title) (\(vid)): source=\(fetched.source) synced=\(fetched.synced) lines=\(fetched.lines.count)")
             if !fetched.none && !fetched.lines.isEmpty {
                 LyricsSessionCache.shared.put(fetched, videoId: vid, targetLang: lang)
             }
