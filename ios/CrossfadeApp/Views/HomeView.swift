@@ -1,5 +1,41 @@
 import SwiftUI
 
+enum HomeMood: String, CaseIterable, Identifiable {
+    case all = "All"
+    case chill = "Chill"
+    case energize = "Energize"
+    case rockMetal = "Rock & Metal"
+    case focus = "Focus"
+    case workout = "Workout"
+    case feelGood = "Feel Good"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .all: return "sparkles"
+        case .chill: return "moon.stars.fill"
+        case .energize: return "bolt.fill"
+        case .rockMetal: return "guitars.fill"
+        case .focus: return "headphones"
+        case .workout: return "flame.fill"
+        case .feelGood: return "sun.max.fill"
+        }
+    }
+
+    var searchQuery: String {
+        switch self {
+        case .all: return ""
+        case .chill: return "chill lofi ambient music"
+        case .energize: return "energetic hype electronic hits"
+        case .rockMetal: return "rock metal grunge hits"
+        case .focus: return "focus instrumental study music"
+        case .workout: return "workout gym motivation music"
+        case .feelGood: return "feel good upbeat pop hits"
+        }
+    }
+}
+
 struct HomeView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
@@ -10,6 +46,7 @@ struct HomeView: View {
     @State private var isLoadingMore = false
     @State private var errorMessage: String?
     @State private var showLoginSheet = false
+    @State private var selectedMood: HomeMood = .all
 
     var body: some View {
         NavigationStack {
@@ -19,6 +56,8 @@ struct HomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         headerHero
+
+                        moodChipsStrip
 
                         if !library.isAuthenticated {
                             guestAuthBanner
@@ -55,7 +94,9 @@ struct HomeView: View {
                 }
             }
             .onChange(of: player.currentTrack?.id) { _ in
-                Task { await loadHomeFeed(force: true) }
+                if selectedMood == .all {
+                    Task { await loadHomeFeed(force: true) }
+                }
             }
             .sheet(isPresented: $showLoginSheet) {
                 YouTubeLoginSheet {
@@ -146,6 +187,47 @@ struct HomeView: View {
             }
         }
         .padding(.top, 8)
+    }
+
+    private var moodChipsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(HomeMood.allCases) { mood in
+                    let isSelected = selectedMood == mood
+                    Button {
+                        guard selectedMood != mood else { return }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        selectedMood = mood
+                        Task { await loadHomeFeed(force: true) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: mood.icon)
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(mood.rawValue)
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .foregroundColor(.white)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [library.accent.primary, library.accent.secondary],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                            }
+                        }
+                        .modifier(MoodPillGlassModifier(isSelected: isSelected))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 
     private var guestAuthBanner: some View {
@@ -361,31 +443,57 @@ struct HomeView: View {
     }
 
     private func loadHomeFeed(force: Bool) async {
-        guard !isLoading else { return }
+        if isLoading && !force { return }
+        let moodAtStart = selectedMood
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
 
         do {
+            if moodAtStart != .all {
+                let res = try await CoreBridge.shared.searchAll(query: moodAtStart.searchQuery, limit: 25)
+                guard selectedMood == moodAtStart else { return }
+                tracks = res.songs
+                continuation = nil
+                return
+            }
+
             async let homeTask = CoreBridge.shared.fetchHome(limit: 36)
-            let topSeeds = Array(
-                library.history
-                    .sorted { (library.playCounts[$0.id] ?? 0) > (library.playCounts[$1.id] ?? 0) }
-                    .prefix(5)
-            )
-            let radioTracks: [Track] = await withTaskGroup(of: [Track].self) { group in
-                for seed in topSeeds where !seed.id.isEmpty {
+
+            // Prioritize recent listening taste (unique artists from last 15 tracks)
+            var seenArtists = Set<String>()
+            var recentSeeds: [Track] = []
+            for item in library.history.prefix(15) where !item.id.isEmpty {
+                let key = item.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if key.isEmpty || seenArtists.insert(key).inserted {
+                    recentSeeds.append(item)
+                    if recentSeeds.count >= 5 { break }
+                }
+            }
+
+            let perSeedBatches: [[Track]] = await withTaskGroup(of: (Int, [Track]).self) { group in
+                for (idx, seed) in recentSeeds.enumerated() {
                     group.addTask {
-                        (try? await CoreBridge.shared.fetchRadio(videoId: seed.id)) ?? []
+                        let batch = (try? await CoreBridge.shared.fetchRadio(videoId: seed.id)) ?? []
+                        return (idx, Array(batch.prefix(3)))
                     }
                 }
-                var collected: [Track] = []
-                for await batch in group {
-                    collected.append(contentsOf: batch.prefix(3))
+                var ordered = Array(repeating: [Track](), count: recentSeeds.count)
+                for await (idx, batch) in group {
+                    ordered[idx] = batch
                 }
-                return collected
+                return ordered
             }
+
+            var radioTracks: [Track] = []
+            for round in 0..<3 {
+                for batch in perSeedBatches where round < batch.count {
+                    radioTracks.append(batch[round])
+                }
+            }
+
             let feed = try await homeTask
+            guard selectedMood == moodAtStart else { return }
             var seen = Set<String>()
             var combined: [Track] = []
             for t in radioTracks + feed.tracks where seen.insert(t.id).inserted {
@@ -470,6 +578,24 @@ private struct CrossfadeLogoMark: View {
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
             }
+        }
+    }
+}
+
+private struct MoodPillGlassModifier: ViewModifier {
+    let isSelected: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+                )
+        } else {
+            content
+                .glassSurface(cornerRadius: 20, highlightOpacity: 0.14)
         }
     }
 }
