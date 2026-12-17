@@ -11,9 +11,21 @@ namespace native
 {
 namespace
 {
+constexpr NSUInteger kMaxResponseBytes = 16u * 1024u * 1024u;
+
+bool has_header_ctl(const std::string &s)
+{
+    for (unsigned char c : s)
+    {
+        if (c == '\r' || c == '\n' || c == '\0')
+            return true;
+    }
+    return false;
+}
+
 void merge_cookie_pair(std::string &jar, const std::string &name, const std::string &value)
 {
-    if (name.empty())
+    if (name.empty() || has_header_ctl(name) || has_header_ctl(value))
         return;
     const std::string prefix = name + "=";
     const std::string pair = prefix + value;
@@ -90,16 +102,34 @@ HttpResult perform_request(const std::string &url,
 
         for (const HttpHeader &h : headers)
         {
+            if (h.name.empty() || has_header_ctl(h.name) || has_header_ctl(h.value))
+            {
+                out.error = "invalid header";
+                return out;
+            }
             NSString *k = [NSString stringWithUTF8String:h.name.c_str()];
             NSString *v = [NSString stringWithUTF8String:h.value.c_str()];
-            if (k && v)
-                [req setValue:v forHTTPHeaderField:k];
+            if (!k || !v)
+            {
+                out.error = "invalid header";
+                return out;
+            }
+            [req setValue:v forHTTPHeaderField:k];
         }
         if (!cookie_jar.empty())
         {
+            if (has_header_ctl(cookie_jar))
+            {
+                out.error = "invalid cookie";
+                return out;
+            }
             NSString *c = [NSString stringWithUTF8String:cookie_jar.c_str()];
-            if (c)
-                [req setValue:c forHTTPHeaderField:@"Cookie"];
+            if (!c)
+            {
+                out.error = "invalid cookie";
+                return out;
+            }
+            [req setValue:c forHTTPHeaderField:@"Cookie"];
         }
         if (json_body)
         {
@@ -140,6 +170,11 @@ HttpResult perform_request(const std::string &url,
         {
             NSHTTPURLResponse *httpResp = (NSHTTPURLResponse *)respObj;
             out.status = (int)httpResp.statusCode;
+            if (httpResp.expectedContentLength > (long long)kMaxResponseBytes)
+            {
+                out.error = "response too large";
+                return out;
+            }
 
             NSDictionary *rawHeaders = httpResp.allHeaderFields;
             NSMutableDictionary<NSString *, NSString *> *strHeaders =
@@ -164,6 +199,11 @@ HttpResult perform_request(const std::string &url,
 
         if (respData && respData.length > 0)
         {
+            if (respData.length > kMaxResponseBytes)
+            {
+                out.error = "response too large";
+                return out;
+            }
             out.body.assign(static_cast<const char *>(respData.bytes), respData.length);
             out.bytes = out.body.size();
         }

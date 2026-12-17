@@ -1088,7 +1088,7 @@ bool parse_panel(const jsonv::Value &root, std::vector<Row> &rows, std::string &
 
 bool radio(const std::string &video_id, int limit, std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Missing video_id";
         return false;
@@ -1444,7 +1444,7 @@ bool search_song_rows(const std::string &query, std::vector<Row> &rows,
 
 bool artist_of(const std::string &video_id, std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Missing video_id";
         return false;
@@ -1478,7 +1478,7 @@ bool artist_of(const std::string &video_id, std::string &json, std::string &erro
 
 bool album_of(const std::string &video_id, std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Missing video_id";
         return false;
@@ -1812,7 +1812,7 @@ bool rate_song(const std::string &payload, std::string &json, std::string &error
     std::string rating = root.str("rating");
     if (rating.empty())
         rating = "LIKE";
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Missing videoId";
         return false;
@@ -3013,8 +3013,8 @@ bool lrc_red_match(const std::string &title, const std::string &artist, int dura
     for (std::size_t i = 0; i < results.size(); ++i)
     {
         const jsonv::Value &item = results.at(i);
-        std::string url = item.str("lyricsUrl");
-        if (url.empty())
+        std::string safe_url;
+        if (!is_valid_lrc_red_url(item.str("lyricsUrl"), safe_url))
             continue;
         const int item_dur = (int)(item["duration"].as_double() + 0.5);
         if (duration > 0 && item_dur > 0 && std::abs(item_dur - duration) > 15)
@@ -3030,13 +3030,11 @@ bool lrc_red_match(const std::string &title, const std::string &artist, int dura
         if (best_url.empty() || score > best_score)
         {
             best_score = score;
-            best_url = std::move(url);
+            best_url = std::move(safe_url);
         }
     }
     if (best_url.empty())
         return false;
-    if (best_url.front() == '/')
-        best_url = "https://lrc.red" + best_url;
     const std::string ttml = get_text(best_url);
     if (ttml.empty())
         return false;
@@ -3602,8 +3600,10 @@ void parse_ttml_range(const std::string &body, std::size_t begin_pos, std::size_
                       std::string &main_text, std::vector<LyricWord> &main_words,
                       bool &pending_space_main,
                       std::string &bg_text, std::vector<LyricWord> &bg_words,
-                      bool &pending_space_bg)
+                      bool &pending_space_bg, int depth = 0)
 {
+    if (depth > 64)
+        return;
     std::string &dst_text = in_bg ? bg_text : main_text;
     std::vector<LyricWord> &dst_words = in_bg ? bg_words : main_words;
     bool &pending_space = in_bg ? pending_space_bg : pending_space_main;
@@ -3732,7 +3732,7 @@ void parse_ttml_range(const std::string &body, std::size_t begin_pos, std::size_
                 {
                     parse_ttml_range(body, se + 1, close_open, true, line,
                                      main_text, main_words, pending_space_main,
-                                     seg_text, bg_words, seg_pending);
+                                     seg_text, bg_words, seg_pending, depth + 1);
                 }
                 else
                 {
@@ -3765,7 +3765,7 @@ void parse_ttml_range(const std::string &body, std::size_t begin_pos, std::size_
             {
                 parse_ttml_range(body, se + 1, close_open, in_bg, line,
                                  main_text, main_words, pending_space_main,
-                                 bg_text, bg_words, pending_space_bg);
+                                 bg_text, bg_words, pending_space_bg, depth + 1);
             }
             else
             {
@@ -5143,6 +5143,41 @@ double title_artist_score(const std::string &cand_title,
     return score;
 }
 
+bool is_valid_lrc_red_url(const std::string &url, std::string &normalized_url)
+{
+    normalized_url.clear();
+    if (url.empty())
+        return false;
+    for (unsigned char c : url)
+    {
+        if (c <= 0x20 || c == 0x7F)
+            return false;
+    }
+    if (url.front() == '/')
+    {
+        if (url.size() >= 2 && url[1] == '/')
+            return false;
+        normalized_url = "https://lrc.red" + url;
+        return true;
+    }
+    if (!is_https_url(url))
+        return false;
+    const std::size_t host_begin = 8;
+    const std::size_t host_end = url.find_first_of("/?#", host_begin);
+    std::string host = ascii_lower(
+        url.substr(host_begin, host_end == std::string::npos ? std::string::npos
+                                                             : host_end - host_begin));
+    if (host.find('@') != std::string::npos)
+        return false;
+    if (host.size() > 4 && host.compare(host.size() - 4, 4, ":443") == 0)
+        host.resize(host.size() - 4);
+    if (host != "lrc.red" &&
+        !(host.size() > 8 && host.compare(host.size() - 8, 8, ".lrc.red") == 0))
+        return false;
+    normalized_url = url;
+    return true;
+}
+
 std::string parse_ytm_lyrics_json(const std::string &ytm_response_json)
 {
     std::vector<LyricLine> lines;
@@ -5178,7 +5213,7 @@ std::string parse_lrclib_search_json(const std::string &lrclib_array_json,
 bool lyrics(const std::string &video_id, const std::string &target_lang,
             std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Missing video_id";
         return false;
@@ -5356,7 +5391,7 @@ bool lyrics(const std::string &video_id, const std::string &target_lang,
 // per-word timing so the caller keeps what it already has.
 bool word_lyrics(const std::string &video_id, std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Missing video_id";
         return false;
@@ -5379,7 +5414,7 @@ bool word_lyrics(const std::string &video_id, std::string &json, std::string &er
 // is the existing meta lookup with the extra fields kept.
 bool song_about(const std::string &video_id, std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Missing video_id";
         return false;
@@ -5395,7 +5430,7 @@ bool prefetch_urls(const std::vector<std::string> &video_ids, std::string &json,
 {
     std::vector<std::string> ids;
     for (const std::string &id : video_ids)
-        if (id.size() == 11)
+        if (is_valid_video_id(id))
             ids.push_back(id);
     if (ids.empty())
     {
@@ -5454,7 +5489,7 @@ std::vector<std::pair<std::string, VideoMapEntry>> g_video_map;
 
 bool musicvideo(const std::string &video_id, std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Invalid video id";
         return false;

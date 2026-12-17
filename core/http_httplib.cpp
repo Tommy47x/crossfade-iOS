@@ -56,13 +56,25 @@ std::string lower(std::string s)
     return s;
 }
 
+constexpr std::size_t kMaxResponseBytes = 16u * 1024u * 1024u;
+
+bool has_header_ctl(const std::string &s)
+{
+    for (unsigned char c : s)
+    {
+        if (c == '\r' || c == '\n' || c == '\0')
+            return true;
+    }
+    return false;
+}
+
 // Merge "name=value; Path=..." into a single Cookie header.
 void merge_cookie(std::string &jar, const std::string &set_cookie)
 {
     const std::size_t semi = set_cookie.find(';');
     const std::string pair = set_cookie.substr(0, semi);
     const std::size_t eq = pair.find('=');
-    if (eq == std::string::npos || eq == 0)
+    if (eq == std::string::npos || eq == 0 || has_header_ctl(pair))
         return;
     const std::string name = pair.substr(0, eq) + "=";
 
@@ -93,6 +105,26 @@ void merge_cookie(std::string &jar, const std::string &set_cookie)
             jar += "; ";
         jar += parts[i];
     }
+}
+
+bool validate_headers(const std::vector<HttpHeader> &headers,
+                      const std::string &cookie_jar,
+                      std::string &err)
+{
+    for (const HttpHeader &h : headers)
+    {
+        if (h.name.empty() || has_header_ctl(h.name) || has_header_ctl(h.value))
+        {
+            err = "invalid header";
+            return false;
+        }
+    }
+    if (!cookie_jar.empty() && has_header_ctl(cookie_jar))
+    {
+        err = "invalid cookie";
+        return false;
+    }
+    return true;
 }
 
 httplib::Headers to_headers(const std::vector<HttpHeader> &headers,
@@ -156,6 +188,11 @@ HttpResult finish(const std::chrono::steady_clock::time_point &start,
         out.error = std::string(what) + " failed: " + httplib::to_string(res.error());
         return out;
     }
+    if (res->body.size() > kMaxResponseBytes)
+    {
+        out.error = "response too large";
+        return out;
+    }
     out.ok = true;
     out.status = res->status;
     out.body = res->body;
@@ -188,6 +225,8 @@ HttpResult http_get(const std::string &url, const std::vector<HttpHeader> &heade
         out.error = "bad url";
         return out;
     }
+    if (!validate_headers(headers, cookie_jar, out.error))
+        return out;
     httplib::Client *cli = client_for(u);
     if (!cli)
     {
@@ -212,6 +251,8 @@ HttpResult http_post_json(const std::string &url, const std::string &body,
         out.error = "bad url";
         return out;
     }
+    if (!validate_headers(headers, cookie_jar, out.error))
+        return out;
     httplib::Client *cli = client_for(u);
     if (!cli)
     {

@@ -13,6 +13,9 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace
 {
@@ -87,7 +90,20 @@ bool cf_is_authenticated(void)
 
 bool cf_save_browser_cookies(const char *cookie_header, const char *user_agent)
 {
-    const std::string cookies = native::util::trim(safe_str(cookie_header));
+    const std::string raw_cookies = safe_str(cookie_header);
+    const std::string raw_ua = safe_str(user_agent);
+    auto has_ctl = [](const std::string &s) {
+        for (unsigned char c : s)
+        {
+            if (c == '\r' || c == '\n' || c == '\0')
+                return true;
+        }
+        return false;
+    };
+    if (has_ctl(raw_cookies) || has_ctl(raw_ua))
+        return false;
+
+    const std::string cookies = native::util::trim(raw_cookies);
     if (cookies.empty())
         return false;
 
@@ -98,9 +114,9 @@ bool cf_save_browser_cookies(const char *cookie_header, const char *user_agent)
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
 
-    const std::string ua = safe_str(user_agent).empty()
+    const std::string ua = native::util::trim(raw_ua).empty()
                                ? std::string(native::web_user_agent())
-                               : safe_str(user_agent);
+                               : native::util::trim(raw_ua);
 
     const std::string json =
         "{\n"
@@ -121,9 +137,15 @@ bool cf_save_browser_cookies(const char *cookie_header, const char *user_agent)
         if (!out.good())
             return false;
     }
+#ifndef _WIN32
+    ::chmod(tmp_path.c_str(), 0600);
+#endif
     std::filesystem::rename(tmp_path, final_path, ec);
     if (ec)
         return false;
+#ifndef _WIN32
+    ::chmod(final_path.c_str(), 0600);
+#endif
 
     native::reset_session();
     return native::has_saved_auth();

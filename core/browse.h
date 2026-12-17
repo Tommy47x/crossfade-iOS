@@ -59,6 +59,7 @@ struct LyricLine
     std::string romanization;
 };
 
+bool is_valid_lrc_red_url(const std::string &url, std::string &normalized_url);
 std::string clean_artist_name(const std::string &artist);
 std::string clean_song_title(const std::string &title, const std::string &artist = "");
 double title_artist_score(const std::string &cand_title,

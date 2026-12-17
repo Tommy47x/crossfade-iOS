@@ -12,6 +12,9 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace
 {
@@ -973,6 +976,113 @@ void test_strict_lyrics_matching_and_simpmusic_guards()
     CHECK(jsonv::Value::parse(lrc_ok, lroot, err));
     CHECK(lroot["lines"].at(0).str("text") == "Wake up feeling blessed up");
 }
+void test_security_hardening_guards()
+{
+    // 1. Video ID validation rejects traversal/quotes/control chars.
+    CHECK(native::is_valid_video_id("dQw4w9WgXcQ"));
+    CHECK(native::is_valid_video_id("_-012345678"));
+    CHECK(!native::is_valid_video_id("../etc/pass"));
+    CHECK(!native::is_valid_video_id("dQw4w9WgXc!"));
+    CHECK(!native::is_valid_video_id("dQw4w9WgXc\n"));
+    CHECK(!native::is_valid_video_id("short"));
+    CHECK(!native::is_valid_video_id("123456789012"));
+
+    std::string out, err;
+    CHECK(!native::watch_next("../etc/pass", out, err));
+    CHECK(!native::fetch_meta("dQw4w9WgXc!", out, err));
+    CHECK(!native::lyrics("dQw4w9WgXc\"", "en", out, err));
+    CHECK(!native::resolve_audio("bad/id/1234").ok);
+
+    // 2. select_audio_format enforces https:// on streams and HLS manifests.
+    native::set_prefer_aac(true);
+    const std::string mixed_scheme_player = R"({
+        "streamingData": {
+            "hlsManifestUrl": "http://insecure.example.com/master.m3u8",
+            "adaptiveFormats": [
+                {
+                    "itag": 141,
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 256000,
+                    "url": "http://insecure.googlevideo.com/aac256.m4a"
+                },
+                {
+                    "itag": 140,
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 128000,
+                    "url": "https://secure.googlevideo.com/aac140.m4a"
+                }
+            ]
+        }
+    })";
+    native::StreamResult sec_res;
+    CHECK(native::select_audio_format(mixed_scheme_player, sec_res));
+    CHECK(sec_res.ok);
+    CHECK(sec_res.itag == 140);
+    CHECK(sec_res.url == "https://secure.googlevideo.com/aac140.m4a");
+
+    const std::string only_insecure_hls = R"({
+        "streamingData": {
+            "hlsManifestUrl": "file:///etc/passwd",
+            "adaptiveFormats": []
+        }
+    })";
+    native::StreamResult bad_hls;
+    CHECK(!native::select_audio_format(only_insecure_hls, bad_hls));
+
+    // 3. lrc_red_match URL allowlist rejects non-https / off-domain / userinfo / CRLF.
+    std::string norm;
+    CHECK(native::is_valid_lrc_red_url("/s/USWB11201118.ttml", norm));
+    CHECK(norm == "https://lrc.red/s/USWB11201118.ttml");
+    CHECK(native::is_valid_lrc_red_url("https://lrc.red/s/1.ttml", norm));
+    CHECK(native::is_valid_lrc_red_url("https://cdn.lrc.red/s/1.ttml", norm));
+    CHECK(!native::is_valid_lrc_red_url("http://lrc.red/s/1.ttml", norm));
+    CHECK(!native::is_valid_lrc_red_url("//evil.com/1.ttml", norm));
+    CHECK(!native::is_valid_lrc_red_url("https://evil.com/1.ttml", norm));
+    CHECK(!native::is_valid_lrc_red_url("https://notlrc.red/1.ttml", norm));
+    CHECK(!native::is_valid_lrc_red_url("https://lrc.red@evil.com/1.ttml", norm));
+    CHECK(!native::is_valid_lrc_red_url("https://lrc.red/1.ttml\r\n", norm));
+
+    // 4. HTTP CRLF header & cookie injection rejection.
+    std::string jar;
+    const native::HttpResult bad_hdr =
+        native::http_get("https://example.com/", {{"X-Test", "ok\r\nEvil: 1"}}, jar);
+    CHECK(!bad_hdr.ok);
+    CHECK(bad_hdr.error == "invalid header");
+    jar = "SID=123\nInjected=1";
+    const native::HttpResult bad_cookie =
+        native::http_get("https://example.com/", {{"User-Agent", "Test"}}, jar);
+    CHECK(!bad_cookie.ok);
+    CHECK(bad_cookie.error == "invalid cookie");
+
+    // 5. cf_save_browser_cookies rejects CRLF and sets 0600 permissions on browser.json.
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() / "crossfade_ios_sec_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_dir, ec);
+    CHECK(cf_init(tmp_dir.string().c_str(), true));
+    CHECK(!cf_save_browser_cookies("SAPISID=abc\r\nX-Evil: 1", "Mozilla/5.0"));
+    CHECK(!cf_save_browser_cookies("SAPISID=abc", "Mozilla/5.0\nX-Evil: 1"));
+    CHECK(!std::filesystem::exists(tmp_dir / "browser.json"));
+    CHECK(cf_save_browser_cookies("SAPISID=abc123; __Secure-3PAPISID=def456", "Mozilla/5.0"));
+#ifndef _WIN32
+    struct stat st {};
+    CHECK(::stat((tmp_dir / "browser.json").string().c_str(), &st) == 0);
+    CHECK((st.st_mode & 0777) == 0600);
+#endif
+    cf_shutdown();
+    std::filesystem::remove_all(tmp_dir, ec);
+
+    // 6. Deeply nested TTML (>64 spans) does not crash or overflow stack.
+    std::string deep_ttml = "<p begin=\"1s\" end=\"2s\">";
+    for (int i = 0; i < 80; ++i)
+        deep_ttml += "<span ttm:role=\"wrapper\" begin=\"1s\" end=\"2s\">";
+    deep_ttml += "deep";
+    for (int i = 0; i < 80; ++i)
+        deep_ttml += "</span>";
+    deep_ttml += "</p>";
+    const std::vector<native::LyricLine> deep_lines = native::parse_ttml(deep_ttml);
+    CHECK(deep_lines.empty() || deep_lines[0].text.find("<span") == std::string::npos);
+}
 } // namespace
 
 int main()
@@ -992,6 +1102,7 @@ int main()
     test_parenthesized_bg_vocals();
     test_duet_agents_ttml_and_lrc();
     test_strict_lyrics_matching_and_simpmusic_guards();
+    test_security_hardening_guards();
 
     if (g_failures == 0)
     {

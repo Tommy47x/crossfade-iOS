@@ -63,6 +63,8 @@ StreamResult resolve_audio(const std::string &video_id);
 void set_prefer_aac(bool prefer);
 bool prefer_aac();
 const char *stream_user_agent();
+bool is_valid_video_id(const std::string &video_id);
+bool is_https_url(const std::string &url);
 bool select_audio_format(const std::string &player_json, StreamResult &out);
 
 // Song search. Produces the Python backend's track-array JSON (id, title,

@@ -587,7 +587,16 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func buildPlayerItem(for track: Track, isPreload: Bool = false) async throws -> AVPlayerItem {
-        if let localURL = library?.localAudioURL(for: track.id) {
+        if let localURL = library?.localAudioURL(for: track.id),
+           let lib = library,
+           localURL.isFileURL {
+            let stdPath = localURL.standardizedFileURL.path
+            let dlBase = lib.downloadsDirectory.standardizedFileURL.path
+            let cacheBase = lib.streamCacheDirectory.standardizedFileURL.path
+            guard stdPath.hasPrefix(dlBase.hasSuffix("/") ? dlBase : dlBase + "/")
+                || stdPath.hasPrefix(cacheBase.hasSuffix("/") ? cacheBase : cacheBase + "/") else {
+                throw CoreError.backend("Blocked local audio path outside app storage")
+            }
             let asset = AVURLAsset(
                 url: localURL,
                 options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]
@@ -630,8 +639,10 @@ final class AudioPlayerManager: ObservableObject {
             }
         }
 
-        guard let remoteURL = URL(string: stream.url) else {
-            throw CoreError.backend("Invalid stream URL")
+        guard let remoteURL = URL(string: stream.url),
+              remoteURL.scheme?.lowercased() == "https",
+              let host = remoteURL.host, !host.isEmpty else {
+            throw CoreError.backend("Invalid or insecure stream URL")
         }
 
         if !isPreload {
@@ -639,9 +650,10 @@ final class AudioPlayerManager: ObservableObject {
             pendingStreamToCache = (track.id, stream)
         }
 
-        let options: [String: Any] = [
+        let cleanUA = String(stream.userAgent.unicodeScalars.filter { $0.value != 10 && $0.value != 13 && $0.value != 0 })
+        let options: [String: Any] = cleanUA.isEmpty ? [:] : [
             "AVURLAssetHTTPHeaderFieldsKey": [
-                "User-Agent": stream.userAgent
+                "User-Agent": cleanUA
             ]
         ]
         let asset = AVURLAsset(url: remoteURL, options: options)

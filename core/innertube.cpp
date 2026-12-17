@@ -282,8 +282,8 @@ std::string player_body(const std::string &video_id, const std::string &visitor)
     body += "\"osName\":\"visionOS\",";
     body += "\"osVersion\":\"26.5.23O471\",";
     body += "\"hl\":\"en\",\"gl\":\"US\",";
-    body += "\"visitorData\":\"" + visitor + "\"";
-    body += "}},\"videoId\":\"" + video_id + "\",";
+    body += "\"visitorData\":\"" + json_escape(visitor) + "\"";
+    body += "}},\"videoId\":\"" + json_escape(video_id) + "\",";
     body += "\"contentCheckOk\":true,\"racyCheckOk\":true}";
     return body;
 }
@@ -326,7 +326,7 @@ bool pick_format(const jsonv::Value &root, StreamResult &out, ResolveTrace &trac
             const jsonv::Value &f = list.at(i);
             const std::string mime = f.str("mimeType");
             const std::string url = f.str("url");
-            if (url.empty())
+            if (url.empty() || !is_https_url(url))
                 continue;
             const bool is_audio = (mime.rfind("audio/", 0) == 0);
             const bool is_mp4_muxed = allow_mp4_video_fallback &&
@@ -403,7 +403,7 @@ bool pick_format(const jsonv::Value &root, StreamResult &out, ResolveTrace &trac
 
     // Apple HLS manifest — natively supported by iOS AVPlayer and desktop mpv.
     const std::string hls = sd.str("hlsManifestUrl");
-    if (!hls.empty())
+    if (!hls.empty() && is_https_url(hls))
     {
         out.ok = true;
         out.url = hls;
@@ -530,7 +530,7 @@ StreamResult resolve_audio(const std::string &video_id)
 {
     StreamResult out;
     out.trace.video_id = video_id;
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         out.error = "bad video id";
         out.trace.error = out.error;
@@ -600,10 +600,10 @@ bool search_root(const std::string &query, const std::string &params,
     std::string body;
     body += "{\"context\":{\"client\":{";
     body += "\"clientName\":\"WEB_REMIX\",\"clientVersion\":\"1.20241104.01.00\",";
-    body += "\"hl\":\"en\",\"gl\":\"US\",\"visitorData\":\"" + visitor + "\"";
+    body += "\"hl\":\"en\",\"gl\":\"US\",\"visitorData\":\"" + json_escape(visitor) + "\"";
     body += "}},\"query\":\"" + json_escape(query) + "\"";
     if (!params.empty())
-        body += ",\"params\":\"" + params + "\"";
+        body += ",\"params\":\"" + json_escape(params) + "\"";
     body += "}";
     std::vector<HttpHeader> headers = {
         {"User-Agent", kPageUa},
@@ -791,7 +791,7 @@ bool search_artists(const std::string &query, int limit, std::string &json,
 
 bool watch_next(const std::string &video_id, std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Invalid video id";
         return false;
@@ -826,7 +826,7 @@ bool watch_next(const std::string &video_id, std::string &json, std::string &err
     const std::string body =
         "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20241111.01.00\","
         "\"hl\":\"en\",\"gl\":\"US\",\"visitorData\":\"" +
-        visitor + "\"}},\"videoId\":\"" + video_id + "\"}";
+        json_escape(visitor) + "\"}},\"videoId\":\"" + json_escape(video_id) + "\"}";
     const HttpResult res = http_post_json(
         "https://www.youtube.com/youtubei/v1/next?prettyPrint=false", body, headers, cookies);
     if (!res.ok)
@@ -840,7 +840,7 @@ bool watch_next(const std::string &video_id, std::string &json, std::string &err
 
 bool fetch_meta(const std::string &video_id, std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Invalid video id";
         return false;
@@ -917,7 +917,7 @@ bool fetch_meta(const std::string &video_id, std::string &json, std::string &err
 bool resolve_video(const std::string &video_id, int max_height, bool fresh,
                    std::string &json, std::string &error)
 {
-    if (video_id.size() != 11)
+    if (!is_valid_video_id(video_id))
     {
         error = "Invalid video id";
         return false;
@@ -955,7 +955,7 @@ bool resolve_video(const std::string &video_id, int max_height, bool fresh,
     {
         const jsonv::Value &f = adaptive.at(i);
         const std::string url = f.str("url");
-        if (url.empty())
+        if (url.empty() || !is_https_url(url))
             continue;
         const std::string mime = f.str("mimeType");
         if (mime.rfind("video/", 0) == 0)
@@ -995,7 +995,7 @@ bool resolve_video(const std::string &video_id, int max_height, bool fresh,
         {
             const jsonv::Value &f = progressive.at(i);
             const std::string url = f.str("url");
-            if (url.empty())
+            if (url.empty() || !is_https_url(url))
                 continue;
             const long long h = f["height"].as_int();
             if (h > 0 && h <= max_height && h > best_height)
@@ -1108,6 +1108,39 @@ bool prefer_aac()
 const char *stream_user_agent()
 {
     return kClientUa;
+}
+
+bool is_valid_video_id(const std::string &video_id)
+{
+    if (video_id.size() != 11)
+        return false;
+    for (unsigned char c : video_id)
+    {
+        if (!std::isalnum(c) && c != '_' && c != '-')
+            return false;
+    }
+    return true;
+}
+
+bool is_https_url(const std::string &url)
+{
+    if (url.size() <= 8)
+        return false;
+    const std::string prefix = "https://";
+    for (std::size_t i = 0; i < prefix.size(); ++i)
+    {
+        if (std::tolower((unsigned char)url[i]) != prefix[i])
+            return false;
+    }
+    // Reject control/whitespace characters and empty host.
+    for (unsigned char c : url)
+    {
+        if (c <= 0x20 || c == 0x7F)
+            return false;
+    }
+    const std::size_t host_end = url.find_first_of("/?#", 8);
+    const std::size_t host_len = (host_end == std::string::npos ? url.size() : host_end) - 8;
+    return host_len > 0;
 }
 
 bool select_audio_format(const std::string &player_json, StreamResult &out)

@@ -55,6 +55,11 @@ final class CoreBridge {
         let dir = base.appendingPathComponent("crossfade", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         self.appSupportDirectory = dir
+        Self.hardenFileProtection(at: dir)
+        let cookieFile = dir.appendingPathComponent("browser.json")
+        if fm.fileExists(atPath: cookieFile.path) {
+            Self.hardenFileProtection(at: cookieFile)
+        }
         _ = cf_init(dir.path, true)
 
         workQueue.async {
@@ -62,12 +67,33 @@ final class CoreBridge {
         }
     }
 
+    private static func hardenFileProtection(at url: URL) {
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path
+        )
+        var mutableURL = url
+        var vals = URLResourceValues()
+        vals.isExcludedFromBackup = true
+        try? mutableURL.setResourceValues(vals)
+    }
+
     var isAuthenticated: Bool {
         cf_is_authenticated()
     }
 
     func saveBrowserCookies(_ cookieHeader: String, userAgent: String) -> Bool {
-        cf_save_browser_cookies(cookieHeader, userAgent)
+        let hasControlChars: (String) -> Bool = { s in
+            s.unicodeScalars.contains { $0.value == 13 || $0.value == 10 || $0.value == 0 }
+        }
+        guard !hasControlChars(cookieHeader), !hasControlChars(userAgent) else {
+            return false
+        }
+        let saved = cf_save_browser_cookies(cookieHeader, userAgent)
+        if saved {
+            Self.hardenFileProtection(at: appSupportDirectory.appendingPathComponent("browser.json"))
+        }
+        return saved
     }
 
     func signOut() {

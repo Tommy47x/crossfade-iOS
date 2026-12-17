@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import SwiftUI
+import WebKit
 
 private struct PersistedLibrarySnapshot: Codable {
     var likedTracks: [Track] = []
@@ -139,6 +140,10 @@ final class LibraryStore: ObservableObject {
     func signOut() {
         CoreBridge.shared.signOut()
         isAuthenticated = false
+        WKWebsiteDataStore.default().removeData(
+            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+            modifiedSince: .distantPast
+        ) {}
     }
 
     // MARK: - Likes
@@ -253,14 +258,36 @@ final class LibraryStore: ObservableObject {
 
     // MARK: - Offline Audio & LRU Stream Cache
 
+    nonisolated static func sanitizedVideoId(_ raw: String) -> String? {
+        guard raw.count == 11 else { return nil }
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            let ok = (v >= 48 && v <= 57)   // 0-9
+                || (v >= 65 && v <= 90)     // A-Z
+                || (v >= 97 && v <= 122)    // a-z
+                || v == 95 || v == 45       // _ -
+            if !ok { return nil }
+        }
+        return raw
+    }
+
+    nonisolated static func safeAudioFileURL(in directory: URL, videoId: String) -> URL? {
+        guard let safeId = sanitizedVideoId(videoId) else { return nil }
+        let baseDir = directory.standardizedFileURL
+        let basePrefix = baseDir.path.hasSuffix("/") ? baseDir.path : (baseDir.path + "/")
+        let candidate = baseDir.appendingPathComponent("\(safeId).m4a").standardizedFileURL
+        guard candidate.path.hasPrefix(basePrefix) else { return nil }
+        return candidate
+    }
+
     func localAudioURL(for videoId: String) -> URL? {
         let fm = FileManager.default
-        let offline = downloadsDirectory.appendingPathComponent("\(videoId).m4a")
-        if fm.fileExists(atPath: offline.path) {
+        if let offline = Self.safeAudioFileURL(in: downloadsDirectory, videoId: videoId),
+           fm.fileExists(atPath: offline.path) {
             return offline
         }
-        let cached = streamCacheDirectory.appendingPathComponent("\(videoId).m4a")
-        if fm.fileExists(atPath: cached.path) {
+        if let cached = Self.safeAudioFileURL(in: streamCacheDirectory, videoId: videoId),
+           fm.fileExists(atPath: cached.path) {
             // Touch modification date for LRU freshness.
             try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: cached.path)
             return cached
@@ -273,12 +300,17 @@ final class LibraryStore: ObservableObject {
     }
 
     func downloadTrackOffline(_ track: Track) async {
-        guard !track.id.isEmpty, !downloadingIds.contains(track.id) else { return }
+        guard let dest = Self.safeAudioFileURL(in: downloadsDirectory, videoId: track.id),
+              !downloadingIds.contains(track.id) else {
+            if Self.sanitizedVideoId(track.id) == nil {
+                downloadError = "Invalid track identifier."
+            }
+            return
+        }
         downloadError = nil
         let fm = FileManager.default
         try? fm.createDirectory(at: downloadsDirectory, withIntermediateDirectories: true)
 
-        let dest = downloadsDirectory.appendingPathComponent("\(track.id).m4a")
         if fm.fileExists(atPath: dest.path) {
             downloadedIds.insert(track.id)
             if !downloadedTracks.contains(where: { $0.id == track.id }) {
@@ -289,8 +321,8 @@ final class LibraryStore: ObservableObject {
         }
 
         // Fast path: promote already-cached stream file if valid (> 16 KB).
-        let cached = streamCacheDirectory.appendingPathComponent("\(track.id).m4a")
-        if fm.fileExists(atPath: cached.path),
+        if let cached = Self.safeAudioFileURL(in: streamCacheDirectory, videoId: track.id),
+           fm.fileExists(atPath: cached.path),
            let attrs = try? fm.attributesOfItem(atPath: cached.path),
            let size = attrs[.size] as? NSNumber, size.int64Value > 16 * 1024 {
             do {
@@ -333,18 +365,19 @@ final class LibraryStore: ObservableObject {
     }
 
     func removeDownload(_ track: Track) {
-        let dest = downloadsDirectory.appendingPathComponent("\(track.id).m4a")
-        try? FileManager.default.removeItem(at: dest)
+        if let dest = Self.safeAudioFileURL(in: downloadsDirectory, videoId: track.id) {
+            try? FileManager.default.removeItem(at: dest)
+        }
         downloadedIds.remove(track.id)
         downloadedTracks.removeAll(where: { $0.id == track.id })
         saveToDisk()
     }
 
     func cacheStreamInBackground(videoId: String, stream: StreamInfo) {
-        guard autoCacheAudio, !stream.hls, !videoId.isEmpty else { return }
+        guard autoCacheAudio, !stream.hls,
+              let dest = Self.safeAudioFileURL(in: streamCacheDirectory, videoId: videoId) else { return }
         if localAudioURL(for: videoId) != nil { return }
         guard let remoteURL = URL(string: stream.url) else { return }
-        let dest = streamCacheDirectory.appendingPathComponent("\(videoId).m4a")
         let limitBytes = Int64(max(128, streamCacheLimitMB)) * 1024 * 1024
         let cacheDir = streamCacheDirectory
 
@@ -355,11 +388,28 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    private nonisolated static func isYouTubeOrGoogleVideoHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        return lower == "youtube.com"
+            || lower.hasSuffix(".youtube.com")
+            || lower == "googlevideo.com"
+            || lower.hasSuffix(".googlevideo.com")
+    }
+
     private nonisolated static func downloadAudioFile(from url: URL, userAgent: String, to dest: URL) async throws {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty else {
+            throw CoreError.backend("Blocked insecure audio URL")
+        }
+        let cleanUA = String(userAgent.unicodeScalars.filter { $0.value != 10 && $0.value != 13 && $0.value != 0 })
         var req = URLRequest(url: url)
-        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        req.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
+        if !cleanUA.isEmpty {
+            req.setValue(cleanUA, forHTTPHeaderField: "User-Agent")
+        }
+        if isYouTubeOrGoogleVideoHost(host) {
+            req.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+            req.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
+        }
 
         let (tempURL, resp) = try await downloadSession.download(for: req)
         if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
@@ -456,8 +506,10 @@ final class LibraryStore: ObservableObject {
         self.savedArtists = snap.savedArtists
         self.history = snap.history
         self.downloadedTracks = snap.downloadedTracks.filter { track in
-            let path = downloadsDirectory.appendingPathComponent("\(track.id).m4a").path
-            return FileManager.default.fileExists(atPath: path)
+            guard let fileURL = Self.safeAudioFileURL(in: downloadsDirectory, videoId: track.id) else {
+                return false
+            }
+            return FileManager.default.fileExists(atPath: fileURL.path)
         }
         self.downloadedIds = Set(self.downloadedTracks.map(\.id))
     }
