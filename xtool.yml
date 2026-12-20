@@ -1,0 +1,5 @@
+version: 1
+bundleID: com.crossfade.ios
+product: Crossfade
+iconPath: ios/CrossfadeApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+infoPath: ios/CrossfadeApp/Xtool-Info.plist

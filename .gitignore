@@ -23,3 +23,8 @@ ios/CrossfadeApp/Generated-Info.plist
 *~
 .vscode/
 .idea/
+
+# SwiftPM / xtool
+.build/
+xtool/
+.bsp/

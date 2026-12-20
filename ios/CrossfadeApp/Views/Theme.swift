@@ -6,13 +6,16 @@ enum CrossfadeTheme {
     static let bgDeep = Color(red: 0.04, green: 0.045, blue: 0.075)
     static let bgPureBlack = Color.black
     static let bgElevated = Color(red: 0.085, green: 0.095, blue: 0.145)
-    static let cardFill = Color(red: 0.095, green: 0.105, blue: 0.160).opacity(0.78)
-    static let cardFillOLED = Color(red: 0.07, green: 0.07, blue: 0.08)
+    static let cardFill = Color(red: 0.095, green: 0.105, blue: 0.160).opacity(0.82)
+    static let cardFillOLED = Color(red: 0.075, green: 0.075, blue: 0.088)
+    static let cardBorder = Color.white.opacity(0.09)
+    static let cardBorderOLED = Color.white.opacity(0.11)
     static let glassFill = Color.white.opacity(0.065)
-    static let glassBorder = Color.white.opacity(0.13)
+    static let glassDockTint = Color(red: 0.06, green: 0.065, blue: 0.105).opacity(0.46)
+    static let glassBorder = Color.white.opacity(0.14)
     static let textPrimary = Color.white
-    static let textSecondary = Color.white.opacity(0.64)
-    static let textMuted = Color.white.opacity(0.40)
+    static let textSecondary = Color.white.opacity(0.68)
+    static let textMuted = Color.white.opacity(0.48)
 
     static func background(for theme: BackgroundTheme) -> Color {
         switch theme {
@@ -27,6 +30,13 @@ enum CrossfadeTheme {
         case .pureBlackOLED: return cardFillOLED
         }
     }
+
+    static func cardStroke(for theme: BackgroundTheme) -> Color {
+        switch theme {
+        case .darkObsidian: return cardBorder
+        case .pureBlackOLED: return cardBorderOLED
+        }
+    }
 }
 
 // Fast GPU-friendly card surface (no full-screen blur recompute during scroll)
@@ -35,14 +45,26 @@ struct CardSurfaceModifier: ViewModifier {
     @EnvironmentObject private var library: LibraryStore
 
     func body(content: Content) -> some View {
-        content
+        let baseStroke = CrossfadeTheme.cardStroke(for: library.backgroundTheme)
+        return content
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(CrossfadeTheme.cardBackground(for: library.backgroundTheme))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.14),
+                                baseStroke,
+                                Color.white.opacity(0.03)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.85
+                    )
             )
     }
 }
@@ -67,25 +89,24 @@ struct GlassSurfaceModifier: ViewModifier {
     }
 
     private func fallbackGlass(_ content: Content) -> some View {
-        content
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return content
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(CrossfadeTheme.glassFill)
-                    .background(
-                        .ultraThinMaterial,
-                        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    )
+                shape
+                    .fill(CrossfadeTheme.glassDockTint)
+                    .background(.ultraThinMaterial, in: shape)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                shape
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(highlightOpacity * 1.5),
-                                Color.white.opacity(highlightOpacity * 0.35)
+                                Color.white.opacity(min(0.42, highlightOpacity * 1.85)),
+                                Color.white.opacity(highlightOpacity * 0.55),
+                                Color.white.opacity(highlightOpacity * 0.18)
                             ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                            startPoint: .top,
+                            endPoint: .bottom
                         ),
                         lineWidth: 1
                     )
@@ -170,8 +191,6 @@ struct ArtworkImageView: View {
         Int(ceil(size * UIScreen.main.scale))
     }
 
-    @State private var swipeOffset: CGFloat = 0
-
     var body: some View {
         Group {
             if let img = cachedOrLoadedImage {
@@ -198,8 +217,19 @@ struct ArtworkImageView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.18),
+                            Color.white.opacity(0.06)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
         )
+        .shadow(color: .black.opacity(0.28), radius: 4, x: 0, y: 2)
         .task(id: url) {
             await loadIfNeeded()
         }
@@ -264,7 +294,18 @@ struct TrackRowView: View {
         player.currentTrack?.id == track.id
     }
 
-    @State private var swipeOffset: CGFloat = 0
+    private enum SwipeAxis: Equatable {
+        case undecided
+        case horizontal
+        case vertical
+    }
+
+    @GestureState private var dragState: (offset: CGFloat, axis: SwipeAxis) = (0, .undecided)
+    @State private var lockedAxis: SwipeAxis = .undecided
+
+    private var swipeOffset: CGFloat {
+        dragState.offset
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -289,7 +330,7 @@ struct TrackRowView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
-                    .font(.system(size: 15, weight: isCurrent ? .bold : .medium))
+                    .font(.system(size: 15, weight: isCurrent ? .semibold : .medium))
                     .foregroundColor(isCurrent ? library.accent.primary : CrossfadeTheme.textPrimary)
                     .lineLimit(1)
 
@@ -305,17 +346,18 @@ struct TrackRowView: View {
                     }
 
                     Text(subtitleText)
-                        .font(.system(size: 13))
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundColor(CrossfadeTheme.textSecondary)
                         .lineLimit(1)
                 }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 6)
 
             if !track.formattedDuration.isEmpty {
                 Text(track.formattedDuration)
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundColor(CrossfadeTheme.textMuted)
             }
 
@@ -325,18 +367,28 @@ struct TrackRowView: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(CrossfadeTheme.textSecondary)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("More options for \(track.title)")
         }
-        .padding(.vertical, 7)
-        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(
                     isCurrent
                         ? library.accent.primary.opacity(0.14)
                         : CrossfadeTheme.cardBackground(for: library.backgroundTheme)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    isCurrent
+                        ? library.accent.primary.opacity(0.28)
+                        : Color.white.opacity(0.05),
+                    lineWidth: 0.75
                 )
         )
         .contentShape(Rectangle())
@@ -364,30 +416,54 @@ struct TrackRowView: View {
             }
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 26)
-                .onChanged { value in
+            DragGesture(minimumDistance: 22, coordinateSpace: .local)
+                .updating($dragState) { value, state, _ in
                     let dx = value.translation.width
                     let dy = value.translation.height
-                    guard abs(dx) > abs(dy) * 1.4 else { return }
-                    swipeOffset = max(-88, min(88, dx * 0.65))
-                }
-                .onEnded { value in
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    if abs(dx) > abs(dy) * 1.4 {
-                        if dx > 64 {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            player.enqueueNext(track)
-                        } else if dx < -64 {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            library.toggleLike(track)
+                    var axis = state.axis
+                    if axis == .undecided {
+                        if abs(dy) > 10 && abs(dy) >= abs(dx) * 0.8 {
+                            axis = .vertical
+                        } else if abs(dx) > 24 && abs(dx) > abs(dy) * 2.2 {
+                            axis = .horizontal
                         }
                     }
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                        swipeOffset = 0
+                    state.axis = axis
+                    state.offset = (axis == .horizontal) ? max(-88, min(88, dx * 0.65)) : 0
+                }
+                .onChanged { value in
+                    if lockedAxis == .undecided {
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if abs(dy) > 10 && abs(dy) >= abs(dx) * 0.8 {
+                            lockedAxis = .vertical
+                        } else if abs(dx) > 24 && abs(dx) > abs(dy) * 2.2 {
+                            lockedAxis = .horizontal
+                        }
+                    }
+                }
+                .onEnded { value in
+                    let wasHorizontal = (lockedAxis == .horizontal)
+                    lockedAxis = .undecided
+                    guard wasHorizontal else { return }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy) * 1.8 else { return }
+                    if dx > 76 {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        player.enqueueNext(track)
+                    } else if dx < -76 {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        library.toggleLike(track)
                     }
                 }
         )
+        .animation(.spring(response: 0.25, dampingFraction: 0.82), value: swipeOffset)
+        .onChange(of: dragState.axis) { newAxis in
+            if newAxis == .undecided {
+                lockedAxis = .undecided
+            }
+        }
         .onTapGesture(perform: onTap)
         .contextMenu { trackMenuItems }
         .sheet(isPresented: $showPlaylistPicker) {
@@ -481,8 +557,6 @@ struct AddToPlaylistSheet: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var newPlaylistName = ""
-
-    @State private var swipeOffset: CGFloat = 0
 
     var body: some View {
         NavigationStack {

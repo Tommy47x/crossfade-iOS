@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CrossfadeCore)
+import CrossfadeCore
+#endif
 
 final class DiagnosticLog: @unchecked Sendable {
     static let shared = DiagnosticLog()

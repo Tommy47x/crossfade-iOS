@@ -13,7 +13,7 @@ enum HomeMood: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .all: return "sparkles"
+        case .all: return "waveform"
         case .chill: return "moon.stars.fill"
         case .energize: return "bolt.fill"
         case .rockMetal: return "guitars.fill"
@@ -54,34 +54,41 @@ struct HomeView: View {
                 ambientBackdrop
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 0) {
                         headerHero
+                            .padding(.horizontal, 16)
+                            .padding(.top, 10)
 
                         moodChipsStrip
+                            .padding(.top, 16)
 
                         if !library.isAuthenticated {
                             guestAuthBanner
+                                .padding(.horizontal, 16)
+                                .padding(.top, 18)
                         }
 
                         if !library.history.isEmpty {
                             recentQuickStrip
+                                .padding(.top, 24)
                         }
 
                         if tracks.count >= 6 {
                             quickPicksShelf
+                                .padding(.top, 26)
                         }
 
                         feedHeader
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 26)
+                            .padding(.bottom, 10)
 
-                    LazyVStack(spacing: 6) {
-                        feedRows
+                        LazyVStack(spacing: 8) {
+                            feedRows
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, player.currentTrack != nil ? 112 : 36)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, player.currentTrack != nil ? 110 : 32)
                 }
                 .refreshable {
                     await loadHomeFeed(force: true)
@@ -107,91 +114,86 @@ struct HomeView: View {
         }
     }
 
+    // MARK: - Backdrop
+
     private var ambientBackdrop: some View {
         ZStack {
             CrossfadeTheme.background(for: library.backgroundTheme).ignoresSafeArea()
             if library.backgroundTheme != .pureBlackOLED {
-                RadialGradient(
+                LinearGradient(
                     colors: [
-                        library.accent.primary.opacity(0.20),
-                        library.accent.secondary.opacity(0.08),
+                        library.accent.primary.opacity(0.11),
+                        library.accent.secondary.opacity(0.03),
                         Color.clear
                     ],
-                    center: .topLeading,
-                    startRadius: 10,
-                    endRadius: 420
+                    startPoint: .top,
+                    endPoint: .center
                 )
                 .ignoresSafeArea()
             }
         }
     }
 
+    // MARK: - Header
+
     private var headerHero: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 10) {
-                    CrossfadeLogoMark(
-                        primary: library.accent.primary,
-                        secondary: library.accent.secondary
-                    )
-                    .frame(width: 34, height: 34)
-                    .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(library.accent.primary.opacity(0.12))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-                    )
+        HStack(alignment: .center, spacing: 12) {
+            HStack(spacing: 11) {
+                CrossfadeLogoMark(
+                    primary: library.accent.primary,
+                    secondary: library.accent.secondary
+                )
+                .frame(width: 34, height: 34)
 
+                VStack(alignment: .leading, spacing: 2) {
                     Text("Crossfade")
-                        .font(.system(size: 27, weight: .bold, design: .default))
-                        .tracking(-0.6)
-                        .foregroundColor(.white)
-                }
+                        .font(.system(size: 26, weight: .bold, design: .default))
+                        .tracking(-0.5)
+                        .foregroundColor(CrossfadeTheme.textPrimary)
 
-                Text("Free. Like it should be.")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(CrossfadeTheme.textSecondary)
+                    Text("Free. Like it should be.")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(CrossfadeTheme.textSecondary)
+                }
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             if !tracks.isEmpty {
                 Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     player.playAll(tracks, shuffled: true)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "shuffle")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.system(size: 12, weight: .bold))
                         Text("Mix")
                             .font(.system(size: 13, weight: .bold))
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(
-                        LinearGradient(
-                            colors: [library.accent.primary, library.accent.secondary],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
                     .foregroundColor(.white)
-                    .clipShape(Capsule())
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 38)
+                    .background(
+                        Capsule()
+                            .fill(library.accent.primary)
+                    )
                     .overlay(
                         Capsule()
-                            .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
                     )
-                    .shadow(color: library.accent.secondary.opacity(0.30), radius: 12, x: 0, y: 4)
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Shuffle and play mix")
             }
         }
-        .padding(.top, 8)
     }
+
+    // MARK: - Mood Filter Pills
 
     private var moodChipsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 ForEach(HomeMood.allCases) { mood in
                     let isSelected = selectedMood == mood
                     Button {
@@ -202,150 +204,212 @@ struct HomeView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: mood.icon)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                             Text(mood.rawValue)
                                 .font(.system(size: 13, weight: .semibold))
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .foregroundColor(.white)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [library.accent.primary, library.accent.secondary],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        )
-                                    )
-                            }
-                        }
-                        .modifier(MoodPillGlassModifier(isSelected: isSelected))
+                        .frame(minHeight: 36)
+                        .foregroundColor(isSelected ? Color.black : CrossfadeTheme.textPrimary)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    isSelected
+                                        ? Color.white
+                                        : CrossfadeTheme.cardBackground(for: library.backgroundTheme)
+                                )
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    isSelected ? Color.clear : Color.white.opacity(0.10),
+                                    lineWidth: 1
+                                )
+                        )
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
+            .padding(.horizontal, 16)
             .padding(.vertical, 2)
         }
     }
 
+    // MARK: - Guest Auth Banner
+
     private var guestAuthBanner: some View {
         HStack(spacing: 12) {
             Image(systemName: "person.crop.circle.badge.checkmark")
-                .font(.system(size: 24))
-                .foregroundColor(library.accent.primary)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundColor(CrossfadeTheme.textPrimary)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Connect YouTube Music")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.white)
-                Text("Unlock your personal mixes, playlists & likes.")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(CrossfadeTheme.textPrimary)
+                Text("Sync your personal mixes, playlists, and likes.")
                     .font(.system(size: 12))
                     .foregroundColor(CrossfadeTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            Spacer()
+            Spacer(minLength: 6)
 
-            Button("Sign In") {
+            Button {
                 showLoginSheet = true
+            } label: {
+                Text("Sign In")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(CrossfadeTheme.textPrimary)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 36)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.white.opacity(0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
             }
-            .font(.system(size: 13, weight: .bold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(library.accent.primary.opacity(0.22))
-            .foregroundColor(library.accent.primary)
-            .clipShape(Capsule())
+            .buttonStyle(.plain)
         }
-        .padding(14)
-        .glassSurface(cornerRadius: 16)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .cardSurface(cornerRadius: 14)
     }
 
+    // MARK: - Jump Back In (Artwork Shelf)
+
     private var recentQuickStrip: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
                 Text("Jump Back In")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                    .font(.system(size: 19, weight: .bold))
+                    .tracking(-0.3)
+                    .foregroundColor(CrossfadeTheme.textPrimary)
                 Spacer()
             }
+            .padding(.horizontal, 16)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
                     ForEach(Array(library.history.prefix(10))) { item in
+                        let isCurrent = player.currentTrack?.id == item.id
                         Button {
                             player.play(track: item, in: Array(library.history.prefix(25)))
                         } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                ArtworkImageView(url: item.highResArtworkURL, size: 96, cornerRadius: 14)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-                                    )
-                                    .padding(.bottom, 6)
+                            VStack(alignment: .leading, spacing: 4) {
+                                ZStack(alignment: .bottomTrailing) {
+                                    ArtworkImageView(url: item.highResArtworkURL, size: 110, cornerRadius: 14)
+                                        .overlay(specularRim(cornerRadius: 14))
+
+                                    if isCurrent {
+                                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .frame(width: 26, height: 26)
+                                            .background(
+                                                Circle()
+                                                    .fill(library.accent.primary)
+                                            )
+                                            .padding(7)
+                                    }
+                                }
+                                .padding(.bottom, 4)
+
                                 Text(item.title)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(.white)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(isCurrent ? library.accent.primary : CrossfadeTheme.textPrimary)
                                     .lineLimit(1)
+
                                 Text(item.artist)
                                     .font(.system(size: 12))
                                     .foregroundColor(CrossfadeTheme.textSecondary)
                                     .lineLimit(1)
                             }
-                            .frame(width: 96)
+                            .frame(width: 110, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 16)
             }
         }
     }
+
+    // MARK: - Quick Picks (3-Row Horizontal Columns)
 
     private var quickPicksShelf: some View {
         let pickSlices = stride(from: 0, to: min(tracks.count, 9), by: 3).map {
             Array(tracks[$0..<min($0 + 3, min(tracks.count, 9))])
         }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center) {
                 Text("Quick Picks")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                    .font(.system(size: 19, weight: .bold))
+                    .tracking(-0.3)
+                    .foregroundColor(CrossfadeTheme.textPrimary)
+
                 Spacer()
-                Button("Play All") {
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     player.playAll(Array(tracks.prefix(15)), shuffled: false)
+                } label: {
+                    Text("Play All")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(CrossfadeTheme.textPrimary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(0.08))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                        )
+                        .contentShape(Capsule())
                 }
-                .font(.system(size: 12, weight: .bold))
-                .foregroundColor(Color(red: 0.753, green: 0.518, blue: 0.988))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color(red: 0.659, green: 0.333, blue: 0.969).opacity(0.12))
-                .clipShape(Capsule())
+                .buttonStyle(.plain)
             }
+            .padding(.horizontal, 16)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 16) {
                     ForEach(Array(pickSlices.enumerated()), id: \.offset) { _, group in
-                        VStack(spacing: 8) {
+                        VStack(spacing: 10) {
                             ForEach(group) { track in
+                                let isCurrent = player.currentTrack?.id == track.id
                                 Button {
                                     player.play(track: track, in: tracks)
                                 } label: {
                                     HStack(spacing: 12) {
-                                        ArtworkImageView(url: track.highResArtworkURL, size: 48, cornerRadius: 8)
+                                        ArtworkImageView(url: track.highResArtworkURL, size: 50, cornerRadius: 9)
+                                            .overlay(specularRim(cornerRadius: 9))
+
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(track.title)
-                                                .font(.system(size: 14, weight: .semibold))
-                                                .foregroundColor(.white)
+                                                .font(.system(size: 14, weight: isCurrent ? .bold : .semibold))
+                                                .foregroundColor(isCurrent ? library.accent.primary : CrossfadeTheme.textPrimary)
                                                 .lineLimit(1)
+
                                             Text(track.artist)
-                                                .font(.system(size: 12))
+                                                .font(.system(size: 12.5))
                                                 .foregroundColor(CrossfadeTheme.textSecondary)
                                                 .lineLimit(1)
                                         }
-                                        Spacer()
+
+                                        Spacer(minLength: 4)
                                     }
-                                    .padding(.vertical, 4)
-                                    .frame(width: 268)
+                                    .frame(width: 272, alignment: .leading)
+                                    .frame(minHeight: 50)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -353,70 +417,172 @@ struct HomeView: View {
                         }
                     }
                 }
+                .padding(.horizontal, 16)
             }
         }
     }
 
+    // MARK: - Recommended Tracks Header
+
     private var feedHeader: some View {
-        HStack {
-            Text("Recommended Tracks")
-                .font(.system(size: 18, weight: .bold, design: .rounded))
-                .foregroundColor(.white)
+        HStack(alignment: .center) {
+            Text(selectedMood == .all ? "Recommended Tracks" : "\(selectedMood.rawValue) Picks")
+                .font(.system(size: 19, weight: .bold))
+                .tracking(-0.3)
+                .foregroundColor(CrossfadeTheme.textPrimary)
+
             Spacer()
-            if isLoading {
-                ProgressView().tint(library.accent.primary)
+
+            if isLoading && !tracks.isEmpty {
+                ProgressView()
+                    .tint(CrossfadeTheme.textSecondary)
+                    .scaleEffect(0.85)
             }
         }
     }
+
+    // MARK: - Feed Rows & States
 
     @ViewBuilder
     private var feedRows: some View {
         if let err = errorMessage, tracks.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "wifi.exclamationmark")
-                    .font(.system(size: 28))
-                    .foregroundColor(CrossfadeTheme.textMuted)
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundColor(CrossfadeTheme.textSecondary)
+
+                Text("Couldn't load your feed")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(CrossfadeTheme.textPrimary)
+
                 Text(err)
                     .font(.system(size: 13))
                     .foregroundColor(CrossfadeTheme.textSecondary)
                     .multilineTextAlignment(.center)
-                Button("Retry") {
-                    Task { await loadHomeFeed(force: true) }
+                    .padding(.horizontal, 12)
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await loadHomeFeed(force: true) }
+                    } label: {
+                        Text("Try Again")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 40)
+                            .background(
+                                Capsule()
+                                    .fill(library.accent.primary)
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    if selectedMood != .all {
+                        Button {
+                            selectedMood = .all
+                            Task { await loadHomeFeed(force: true) }
+                        } label: {
+                            Text("Reset to All")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(CrossfadeTheme.textPrimary)
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 40)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.10))
+                                )
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
+                .padding(.top, 4)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
-            .cardSurface()
+            .padding(.vertical, 32)
+            .padding(.horizontal, 16)
+            .cardSurface(cornerRadius: 16)
         } else if tracks.isEmpty && isLoading {
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
                 ProgressView()
-                    .scaleEffect(1.1)
-                    .tint(library.accent.primary)
-                Text("Loading your music stage…")
-                    .font(.system(size: 13))
+                    .scaleEffect(1.05)
+                    .tint(CrossfadeTheme.textPrimary)
+
+                Text(selectedMood == .all ? "Loading recommendations..." : "Loading \(selectedMood.rawValue) tracks...")
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundColor(CrossfadeTheme.textSecondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 48)
-        } else {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
-                    TrackRowView(track: track) {
-                        player.play(track: track, in: tracks)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+            .padding(.vertical, 44)
+        } else if tracks.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundColor(CrossfadeTheme.textSecondary)
 
-                    if idx < tracks.count - 1 {
-                        Divider()
-                            .background(Color.white.opacity(0.05))
-                            .padding(.leading, 72)
+                Text(selectedMood == .all ? "No recommendations yet" : "No \(selectedMood.rawValue) tracks found")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(CrossfadeTheme.textPrimary)
+
+                Text(
+                    selectedMood == .all
+                        ? "Refresh to fetch tracks, or play a song to personalize your feed."
+                        : "Try refreshing or switch back to All to see your main feed."
+                )
+                .font(.system(size: 13))
+                .foregroundColor(CrossfadeTheme.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await loadHomeFeed(force: true) }
+                    } label: {
+                        Text("Refresh")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 40)
+                            .background(
+                                Capsule()
+                                    .fill(library.accent.primary)
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    if selectedMood != .all {
+                        Button {
+                            selectedMood = .all
+                            Task { await loadHomeFeed(force: true) }
+                        } label: {
+                            Text("Show All")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(CrossfadeTheme.textPrimary)
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 40)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.10))
+                                )
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.top, 4)
             }
-            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+            .padding(.horizontal, 16)
             .cardSurface(cornerRadius: 16)
+        } else {
+            ForEach(tracks) { track in
+                TrackRowView(track: track) {
+                    player.play(track: track, in: tracks)
+                }
+            }
 
             if let token = continuation, !token.isEmpty {
                 Button {
@@ -425,22 +591,44 @@ struct HomeView: View {
                     HStack {
                         Spacer()
                         if isLoadingMore {
-                            ProgressView().tint(library.accent.primary)
+                            ProgressView()
+                                .tint(CrossfadeTheme.textPrimary)
                         } else {
-                            Text("Load More Recommendations")
+                            Text("Load More Tracks")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(library.accent.primary)
+                                .foregroundColor(CrossfadeTheme.textPrimary)
                         }
                         Spacer()
                     }
-                    .padding(.vertical, 14)
-                    .cardSurface(cornerRadius: 14)
+                    .frame(minHeight: 44)
+                    .cardSurface(cornerRadius: 12)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .disabled(isLoadingMore)
                 .padding(.top, 6)
             }
         }
     }
+
+    // MARK: - Helpers
+
+    private func specularRim(cornerRadius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(0.22),
+                        Color.white.opacity(0.05)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 1
+            )
+    }
+
+    // MARK: - Data Loading
 
     private func loadHomeFeed(force: Bool) async {
         if isLoading && !force { return }
@@ -537,12 +725,11 @@ private struct CrossfadeLogoMark: View {
                     ),
                     style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
                 )
-                .shadow(color: primary.opacity(0.45), radius: 3)
 
             infinityPath(scaleX: 1.04, scaleY: 1.12)
                 .stroke(
                     LinearGradient(
-                        colors: [primary.opacity(0.55), secondary.opacity(0.55)],
+                        colors: [primary.opacity(0.50), secondary.opacity(0.50)],
                         startPoint: .leading,
                         endPoint: .trailing
                     ),
@@ -552,7 +739,7 @@ private struct CrossfadeLogoMark: View {
             infinityPath(scaleX: 0.96, scaleY: 0.88)
                 .stroke(
                     LinearGradient(
-                        colors: [primary.opacity(0.40), secondary.opacity(0.40)],
+                        colors: [primary.opacity(0.35), secondary.opacity(0.35)],
                         startPoint: .leading,
                         endPoint: .trailing
                     ),
@@ -578,24 +765,6 @@ private struct CrossfadeLogoMark: View {
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
             }
-        }
-    }
-}
-
-private struct MoodPillGlassModifier: ViewModifier {
-    let isSelected: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isSelected {
-            content
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
-                )
-        } else {
-            content
-                .glassSurface(cornerRadius: 20, highlightOpacity: 0.14)
         }
     }
 }
