@@ -1,5 +1,6 @@
 #include "innertube.h"
 
+#include "browse.h"
 #include "http.h"
 #include "json_value.h"
 
@@ -31,6 +32,7 @@ struct Session
 {
     std::string cookies;
     std::string visitor;
+    std::string account;
     std::chrono::steady_clock::time_point at{};
     bool valid = false;
 };
@@ -234,25 +236,38 @@ std::string url_prefix(const std::string &url)
     return url.substr(0, path == std::string::npos ? url.size() : path);
 }
 
-bool refresh_session(ResolveTrace &trace)
+bool refresh_session_with_cookies(const std::string &seed_cookies, ResolveTrace &trace)
 {
-    std::string jar;
+    // Start from the signed-in cookies when provided so VISITOR_DATA belongs
+    // to the account (matching the desktop VISIONOS resolver).
+    std::string jar = seed_cookies;
     std::vector<HttpHeader> headers = {
         {"User-Agent", kPageUa},
         {"Accept-Language", "en-US,en;q=0.9"},
         {"Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
     };
     // The watch page sets the visitor cookies and embeds VISITOR_DATA in
-    // ytcfg. Any video id works; the session is not tied to the content.
-    HttpResult res = http_get("https://www.youtube.com/watch?v=dQw4w9WgXcQ", headers, jar);
-    trace.page_bytes = res.bytes;
-    trace.session_ms = res.ms;
+    // ytcfg. Fall back to the home page if the watch page is throttled.
+    const char *pages[] = {"https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                           "https://www.youtube.com/"};
+    std::string visitor;
+    HttpResult res;
+    for (const char *url : pages)
+    {
+        res = http_get(url, headers, jar);
+        trace.page_bytes = res.bytes;
+        trace.session_ms = res.ms;
+        if (!res.ok)
+            continue;
+        visitor = extract_visitor(res.body);
+        if (!visitor.empty())
+            break;
+    }
     if (!res.ok)
     {
         trace.error = "session: " + res.error;
         return false;
     }
-    const std::string visitor = extract_visitor(res.body);
     if (visitor.empty())
     {
         trace.error = "session: no VISITOR_DATA";
@@ -261,9 +276,15 @@ bool refresh_session(ResolveTrace &trace)
     std::lock_guard<std::mutex> lock(g_session_mutex);
     g_session.cookies = jar;
     g_session.visitor = visitor;
+    g_session.account = seed_cookies;
     g_session.at = std::chrono::steady_clock::now();
     g_session.valid = true;
     return true;
+}
+
+bool refresh_session(ResolveTrace &trace)
+{
+    return refresh_session_with_cookies(load_account_cookies(), trace);
 }
 
 std::string player_body(const std::string &video_id, const std::string &visitor)
@@ -436,8 +457,8 @@ bool pick_format(const jsonv::Value &root, StreamResult &out, ResolveTrace &trac
     return false;
 }
 
-bool player_call(const std::string &video_id, bool refresh, jsonv::Value &root,
-                 ResolveTrace &trace)
+bool player_call(const std::string &video_id, bool refresh, bool allow_account,
+                 jsonv::Value &root, ResolveTrace &trace)
 {
     trace.video_id = video_id;
     trace.epoch_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -445,11 +466,19 @@ bool player_call(const std::string &video_id, bool refresh, jsonv::Value &root,
                          .count();
     const auto total_start = std::chrono::steady_clock::now();
 
-    if (refresh || !session_fresh(g_session))
+    const std::string account = allow_account ? load_account_cookies() : std::string();
+    bool need_refresh = refresh;
+    if (!need_refresh)
+    {
+        std::lock_guard<std::mutex> lock(g_session_mutex);
+        need_refresh = !session_fresh(g_session) || g_session.account != account;
+    }
+
+    if (need_refresh)
     {
         trace.session_hit = false;
         trace.session_refreshed = refresh;
-        if (!refresh_session(trace))
+        if (!refresh_session_with_cookies(account, trace))
             return false;
     }
     else
@@ -462,6 +491,8 @@ bool player_call(const std::string &video_id, bool refresh, jsonv::Value &root,
         visitor = g_session.visitor;
     }
 
+    // VISIONOS expects only the clean client headers and session cookies.
+    // Sending SAPISIDHASH / X-Origin / X-Goog-AuthUser causes HTTP 400.
     std::vector<HttpHeader> headers = {
         {"User-Agent", kClientUa},
         {"X-YouTube-Client-Name", kClientId},
@@ -496,11 +527,18 @@ bool player_call(const std::string &video_id, bool refresh, jsonv::Value &root,
     return true;
 }
 
-bool attempt(const std::string &video_id, StreamResult &out, bool refresh)
+bool player_call(const std::string &video_id, bool refresh, jsonv::Value &root,
+                 ResolveTrace &trace)
+{
+    return player_call(video_id, refresh, true, root, trace);
+}
+
+bool attempt(const std::string &video_id, StreamResult &out, bool refresh,
+             bool allow_account = true)
 {
     ResolveTrace &trace = out.trace;
     jsonv::Value root;
-    if (!player_call(video_id, refresh, root, trace))
+    if (!player_call(video_id, refresh, allow_account, root, trace))
         return false;
     if (trace.status != "OK")
     {
@@ -546,19 +584,37 @@ StreamResult resolve_audio(const std::string &video_id)
     }
 
     // One retry with a fresh session: stale visitor cookies are the usual
-    // reason a player call starts returning LOGIN_REQUIRED.
-    if (!attempt(video_id, out, false))
+    // reason a player call starts returning LOGIN_REQUIRED. If signed-in
+    // cookies still fail, fall back once to an anonymous session so public
+    // tracks keep playing when saved browser.json cookies expire.
+    if (!attempt(video_id, out, false, true))
     {
         StreamResult retry;
         retry.trace = out.trace;
-        if (attempt(video_id, retry, true))
+        if (attempt(video_id, retry, true, true))
         {
             retry.trace.session_refreshed = true;
             record(retry.trace);
             return retry;
         }
-        out.error = retry.trace.error;
-        out.trace = retry.trace;
+        if (!load_account_cookies().empty())
+        {
+            StreamResult anon;
+            anon.trace = retry.trace;
+            if (attempt(video_id, anon, true, false))
+            {
+                anon.trace.session_refreshed = true;
+                record(anon.trace);
+                return anon;
+            }
+            out.error = anon.trace.error;
+            out.trace = anon.trace;
+        }
+        else
+        {
+            out.error = retry.trace.error;
+            out.trace = retry.trace;
+        }
     }
     if (!out.ok)
         out.error = out.trace.error;

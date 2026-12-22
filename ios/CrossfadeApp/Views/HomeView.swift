@@ -87,7 +87,7 @@ struct HomeView: View {
                             feedRows
                         }
                         .padding(.horizontal, 16)
-                        .padding(.bottom, player.currentTrack != nil ? 112 : 36)
+                        .padding(.bottom, CrossfadeTheme.bottomChromeClearance(hasMiniPlayer: player.currentTrack != nil))
                     }
                 }
                 .refreshable {

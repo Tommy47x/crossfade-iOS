@@ -5891,6 +5891,14 @@ bool has_saved_auth()
     return load_auth().loaded;
 }
 
+std::string load_account_cookies()
+{
+    const WebAuth auth = load_auth();
+    if (!auth.loaded || auth.cookie.empty())
+        return {};
+    return auth.cookie;
+}
+
 std::string compute_sapisid_hash(const std::string &cookies, long long timestamp)
 {
     return sapisid_hash_for(cookies, timestamp);

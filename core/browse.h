@@ -13,6 +13,7 @@ namespace native
 void set_config_dir(const std::string &dir);
 std::string get_config_dir();
 bool has_saved_auth();
+std::string load_account_cookies();
 std::string compute_sapisid_hash(const std::string &cookies, long long timestamp);
 
 bool suggest(const std::string &query, std::string &json, std::string &error);

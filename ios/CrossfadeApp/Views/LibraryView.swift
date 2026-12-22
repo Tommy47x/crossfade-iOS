@@ -9,6 +9,12 @@ enum LibrarySectionTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private enum StatsBreakdownMode: String, CaseIterable, Identifiable {
+    case artists = "Top Artists"
+    case songs = "Top Songs"
+    var id: String { rawValue }
+}
+
 struct LibraryView: View {
     @EnvironmentObject private var player: AudioPlayerManager
     @EnvironmentObject private var library: LibraryStore
@@ -20,6 +26,8 @@ struct LibraryView: View {
     @State private var isLoadingYtLiked = false
     @State private var showCreatePlaylistAlert = false
     @State private var newPlaylistName = ""
+    @State private var statsBreakdown: StatsBreakdownMode = .artists
+    @State private var showResetStatsAlert = false
 
     private var mergedLikedTracks: [Track] {
         var seen = Set<String>()
@@ -70,7 +78,7 @@ struct LibraryView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 4)
-                        .padding(.bottom, player.currentTrack != nil ? 110 : 32)
+                        .padding(.bottom, CrossfadeTheme.bottomChromeClearance(hasMiniPlayer: player.currentTrack != nil))
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .refreshable {
@@ -93,6 +101,15 @@ struct LibraryView: View {
                 Button("Cancel", role: .cancel) {
                     newPlaylistName = ""
                 }
+            }
+            .alert("Reset Listening Stats?", isPresented: $showResetStatsAlert) {
+                Button("Reset", role: .destructive) {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    library.resetListeningStats()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This clears your tracked listening time, play counts, and top artists or songs. Your history and playlists stay untouched.")
             }
             .task(id: section) {
                 if section == .liked && library.isAuthenticated && ytLikedTracks.isEmpty {
@@ -494,74 +511,369 @@ struct LibraryView: View {
     }
 
     private var listeningStatsCard: some View {
-        let totalMinutes = Int(library.totalListeningSeconds / 60)
+        let totalSec = max(0, Int(library.totalListeningSeconds))
         let formattedTime: String = {
-            if totalMinutes >= 60 {
-                let hours = totalMinutes / 60
-                let rem = totalMinutes % 60
-                return rem > 0 ? "\(hours)h \(rem)m" : "\(hours)h"
+            if totalSec <= 0 {
+                return "0m"
+            } else if totalSec < 60 {
+                return "\(totalSec)s"
+            } else if totalSec < 600 {
+                let mins = totalSec / 60
+                let remSec = totalSec % 60
+                return remSec > 0 ? "\(mins)m \(remSec)s" : "\(mins)m"
+            } else if totalSec < 3600 {
+                return "\(totalSec / 60) min"
+            } else {
+                let hours = totalSec / 3600
+                let remMin = (totalSec % 3600) / 60
+                return remMin > 0 ? "\(hours)h \(remMin)m" : "\(hours)h"
             }
-            return "\(totalMinutes) min"
         }()
-        let totalPlays = library.artistPlayCounts.values.reduce(0, +)
-        let topArtists = library.artistPlayCounts
-            .sorted { $0.value > $1.value }
-            .prefix(3)
+
+        let songPlaysTotal = library.playCounts.values.reduce(0, +)
+        let artistPlaysTotal = library.artistPlayCounts.values.reduce(0, +)
+        let totalPlays = max(songPlaysTotal, artistPlaysTotal)
+        let hasAnyStats = library.totalListeningSeconds > 0
+            || !library.playCounts.isEmpty
+            || !library.artistPlayCounts.isEmpty
+
+        let topArtists = Array(
+            library.artistPlayCounts
+                .sorted { lhs, rhs in
+                    if lhs.value != rhs.value { return lhs.value > rhs.value }
+                    return lhs.key < rhs.key
+                }
+                .prefix(3)
+        )
+        let maxArtistCount = max(1, topArtists.first?.value ?? 1)
+
+        let topSongs: [(track: Track, count: Int)] = Array(
+            library.playCounts
+                .sorted { lhs, rhs in
+                    if lhs.value != rhs.value { return lhs.value > rhs.value }
+                    return lhs.key < rhs.key
+                }
+                .compactMap { id, count in
+                    guard let track = library.trackForStats(id: id) else { return nil }
+                    return (track: track, count: count)
+                }
+                .prefix(3)
+        )
 
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Listening Stats")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(CrossfadeTheme.textSecondary)
-                    Text(formattedTime)
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
+            // Header
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(library.accent.primary.opacity(0.16))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(library.accent.primary)
                 }
-                Spacer()
-                if totalPlays > 0 {
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text("Total Plays")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(CrossfadeTheme.textSecondary)
-                        Text("\(totalPlays)")
-                            .font(.system(size: 18, weight: .bold, design: .monospaced))
-                            .foregroundColor(library.accent.primary)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Listening Stats")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+
+                        if player.isPlaying {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(library.accent.primary)
+                                    .frame(width: 6, height: 6)
+                                Text("Active")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundColor(library.accent.primary)
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule().fill(library.accent.primary.opacity(0.14))
+                            )
+                        }
                     }
+
+                    Text("Real playback time tracked while playing")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(CrossfadeTheme.textSecondary)
+                }
+
+                Spacer(minLength: 4)
+
+                if hasAnyStats {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        showResetStatsAlert = true
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(CrossfadeTheme.textSecondary)
+                            .frame(width: 44, height: 44)
+                            .background(
+                                Circle()
+                                    .fill(Color.white.opacity(0.06))
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Reset listening stats")
                 }
             }
 
-            if !topArtists.isEmpty {
+            // Primary metric + supporting stat tiles
+            VStack(spacing: 10) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Time Listened")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(CrossfadeTheme.textSecondary)
+                        Text(formattedTime)
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundColor(.white)
+                    }
+                    Spacer()
+                    Image(systemName: "clock.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundColor(library.accent.primary.opacity(0.85))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    library.accent.primary.opacity(0.14),
+                                    library.accent.secondary.opacity(0.04)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(library.accent.primary.opacity(0.24), lineWidth: 0.85)
+                )
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Qualified Plays")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(CrossfadeTheme.textSecondary)
+                        Text("\(totalPlays)")
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundColor(.white)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.white.opacity(0.045))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                    )
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Artists · Songs")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(CrossfadeTheme.textSecondary)
+                        Text("\(library.artistPlayCounts.count) · \(library.playCounts.count)")
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundColor(.white)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.white.opacity(0.045))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                    )
+                }
+            }
+
+            // Top Artists / Top Songs breakdown
+            if topArtists.isEmpty && topSongs.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "chart.bar")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(CrossfadeTheme.textMuted)
+                    Text("Listen to a song for 15 seconds to rank your top artists and tracks.")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(CrossfadeTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.white.opacity(0.035))
+                )
+            } else {
                 Rectangle()
                     .fill(Color.white.opacity(0.08))
                     .frame(height: 1)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Top Artists")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(CrossfadeTheme.textSecondary)
+                HStack(spacing: 6) {
+                    ForEach(StatsBreakdownMode.allCases) { mode in
+                        let isActive = statsBreakdown == mode
+                        Button {
+                            guard statsBreakdown != mode else { return }
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                statsBreakdown = mode
+                            }
+                        } label: {
+                            Text(mode.rawValue)
+                                .font(.system(size: 12.5, weight: isActive ? .bold : .semibold))
+                                .foregroundColor(isActive ? .black : Color.white.opacity(0.86))
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(
+                                    Capsule()
+                                        .fill(isActive ? library.accent.primary : Color.clear)
+                                )
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 44)
+                        .accessibilityAddTraits(isActive ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 4)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.055))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
+                )
 
-                    ForEach(Array(topArtists.enumerated()), id: \.offset) { idx, item in
-                        HStack(spacing: 10) {
-                            Text(String(format: "%02d", idx + 1))
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                .foregroundColor(idx == 0 ? library.accent.primary : CrossfadeTheme.textSecondary)
-                                .frame(width: 22, alignment: .leading)
-                            Text(item.key)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(item.value == 1 ? "1 play" : "\(item.value) plays")
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                .foregroundColor(CrossfadeTheme.textSecondary)
+                if statsBreakdown == .artists {
+                    if topArtists.isEmpty {
+                        Text("No artist plays recorded yet.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(CrossfadeTheme.textSecondary)
+                            .padding(.vertical, 4)
+                    } else {
+                        VStack(spacing: 10) {
+                            ForEach(Array(topArtists.enumerated()), id: \.offset) { idx, item in
+                                let ratio = CGFloat(item.value) / CGFloat(maxArtistCount)
+                                HStack(spacing: 10) {
+                                    Text(String(format: "%02d", idx + 1))
+                                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                        .foregroundColor(idx == 0 ? library.accent.primary : CrossfadeTheme.textMuted)
+                                        .frame(width: 22, alignment: .leading)
+
+                                    ArtworkImageView(
+                                        url: library.artworkURLForArtist(item.key),
+                                        size: 36,
+                                        cornerRadius: 18,
+                                        fallbackIcon: "music.mic"
+                                    )
+
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        HStack(spacing: 6) {
+                                            Text(item.key)
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundColor(.white)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 4)
+                                            Text(item.value == 1 ? "1 play" : "\(item.value) plays")
+                                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                                .monospacedDigit()
+                                                .foregroundColor(CrossfadeTheme.textSecondary)
+                                        }
+
+                                        GeometryReader { barGeo in
+                                            ZStack(alignment: .leading) {
+                                                Capsule()
+                                                    .fill(Color.white.opacity(0.08))
+                                                Capsule()
+                                                    .fill(
+                                                        idx == 0
+                                                            ? library.accent.primary
+                                                            : library.accent.primary.opacity(0.55)
+                                                    )
+                                                    .frame(width: max(8, barGeo.size.width * ratio))
+                                            }
+                                        }
+                                        .frame(height: 5)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if topSongs.isEmpty {
+                        Text("No top songs recorded yet.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(CrossfadeTheme.textSecondary)
+                            .padding(.vertical, 4)
+                    } else {
+                        let topTracksList = topSongs.map(\.track)
+                        VStack(spacing: 8) {
+                            ForEach(Array(topSongs.enumerated()), id: \.element.track.id) { idx, item in
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    player.play(track: item.track, in: topTracksList)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Text(String(format: "%02d", idx + 1))
+                                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                            .foregroundColor(idx == 0 ? library.accent.primary : CrossfadeTheme.textMuted)
+                                            .frame(width: 22, alignment: .leading)
+
+                                        ArtworkImageView(
+                                            url: item.track.highResArtworkURL,
+                                            size: 38,
+                                            cornerRadius: 9
+                                        )
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.track.title)
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundColor(.white)
+                                                .lineLimit(1)
+                                            Text(item.track.artist)
+                                                .font(.system(size: 12))
+                                                .foregroundColor(CrossfadeTheme.textSecondary)
+                                                .lineLimit(1)
+                                        }
+
+                                        Spacer(minLength: 4)
+
+                                        Text(item.count == 1 ? "1 play" : "\(item.count) plays")
+                                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                            .monospacedDigit()
+                                            .foregroundColor(CrossfadeTheme.textSecondary)
+                                    }
+                                    .frame(minHeight: 46)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Play \(item.track.title) by \(item.track.artist)")
+                            }
                         }
                     }
                 }
             }
         }
         .padding(16)
-        .cardSurface(cornerRadius: 16)
+        .cardSurface(cornerRadius: 18)
     }
 
     @ViewBuilder

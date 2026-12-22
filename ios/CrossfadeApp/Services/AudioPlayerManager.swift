@@ -45,6 +45,7 @@ final class AudioPlayerManager: ObservableObject {
     @Published private(set) var isPlaying: Bool = false
     @Published private(set) var isBuffering: Bool = false
     @Published private(set) var isCrossfading: Bool = false
+    @Published private(set) var isFetchingRadio: Bool = false
     @Published var isShuffleEnabled: Bool = false {
         didSet {
             preloadedSlotItem = nil
@@ -104,7 +105,6 @@ final class AudioPlayerManager: ObservableObject {
     private var prefetchedStreams: [String: StreamInfo] = [:]
     private var preloadedSlotItem: (slot: Int, videoId: String, item: AVPlayerItem)?
     private var prefetchingId: String?
-    private var isFetchingRadio: Bool = false
     private var radioGeneration: Int = 0
     private var radioTask: Task<Void, Never>?
     private var artworkCache: [String: MPMediaItemArtwork] = [:]
@@ -114,6 +114,9 @@ final class AudioPlayerManager: ObservableObject {
     private var pendingStreamToCache: (videoId: String, stream: StreamInfo)?
     private var isSeeking: Bool = false
     private var hlsAssetURLs: Set<URL> = []
+    private var lastMeteredPlaybackSec: Double?
+    private var currentTrackListenedSec: Double = 0
+    private var qualifiedPlayGen: Int = -1
 
     weak var library: LibraryStore?
 
@@ -283,6 +286,26 @@ final class AudioPlayerManager: ObservableObject {
                 }
             }
         }
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.library?.flushListeningStats()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.library?.flushListeningStats()
+            }
+        }
     }
 
     // MARK: - Sleep Timer
@@ -381,11 +404,49 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
 
+    func jumpToQueueIndex(_ index: Int) {
+        guard index >= 0 && index < queue.count else { return }
+        if index == currentIndex {
+            togglePlayPause()
+            return
+        }
+        currentIndex = index
+        startTrackAtCurrentIndex(useCrossfade: false)
+    }
+
+    func clearUpcomingQueue() {
+        guard currentIndex >= 0 && currentIndex + 1 < queue.count else { return }
+        queue.removeSubrange((currentIndex + 1)..<queue.count)
+        preloadedSlotItem = nil
+    }
+
+    func clearEarlierQueue() {
+        guard currentIndex > 0 && currentIndex < queue.count else { return }
+        queue.removeSubrange(0..<currentIndex)
+        currentIndex = 0
+    }
+
+    func extendQueueFromCurrentTrack() {
+        guard let seed = currentTrack else { return }
+        triggerRadioExtension(seedId: seed.id)
+    }
+
     func startRadio(from seedTrack: Track, presentFullPlayer: Bool = true) {
         play(track: seedTrack, in: [seedTrack], presentFullPlayer: presentFullPlayer)
-        radioTask = Task {
-            await extendQueueWithRadio(seedId: seedTrack.id)
+        // `startTrackAtCurrentIndex` already schedules radio extension when `autoRadio == true`.
+        if library?.autoRadio != true {
+            triggerRadioExtension(seedId: seedTrack.id)
         }
+    }
+
+    func retryCurrentTrack() {
+        guard let track = currentTrack else { return }
+        retriedTrackIds.remove(track.id)
+        prefetchedStreams.removeValue(forKey: track.id)
+        preloadedSlotItem = nil
+        playbackError = nil
+        CoreBridge.shared.resetSession()
+        startTrackAtCurrentIndex(useCrossfade: false, recordHistory: false)
     }
 
     func togglePlayPause() {
@@ -394,6 +455,7 @@ final class AudioPlayerManager: ObservableObject {
 
     func resume() {
         guard currentTrack != nil else { return }
+        lastMeteredPlaybackSec = nil
         try? AVAudioSession.sharedInstance().setActive(true)
         players[activeSlot].play()
         isPlaying = true
@@ -401,6 +463,8 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func pause() {
+        lastMeteredPlaybackSec = nil
+        library?.flushListeningStats()
         cancelCrossfade(stopOutgoing: true)
         players[activeSlot].pause()
         isPlaying = false
@@ -408,6 +472,7 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        lastMeteredPlaybackSec = nil
         let dur = progress.duration
         let maxDur = dur > 0 ? dur : max(seconds, 1)
         let clamped = max(0, min(seconds, maxDur))
@@ -435,15 +500,27 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private var playHistory: [Track] = []
-    private var lastStartedTrack: Track?
+    private var confirmedPlayedTrack: Track?
+    private var recordedPlayGen: Int = -1
+    private var lastRewindTapAt: Date = .distantPast
 
     func playPrevious() {
-        if progress.currentTime > 3.5 {
+        let now = Date()
+        let shouldRewind = precisePlaybackTime > 4.0
+            && now.timeIntervalSince(lastRewindTapAt) >= 2.5
+            && playbackError == nil
+        if shouldRewind {
+            lastRewindTapAt = now
             seek(to: 0)
             return
         }
+        lastRewindTapAt = .distantPast
         guard !queue.isEmpty else { return }
-        if let prev = playHistory.popLast() {
+        let currentId = currentTrack?.id
+        while let prev = playHistory.popLast() {
+            if prev.id == currentId {
+                continue
+            }
             if let idx = queue.firstIndex(where: { $0.id == prev.id }) {
                 currentIndex = idx
             } else {
@@ -457,7 +534,7 @@ final class AudioPlayerManager: ObservableObject {
         if currentIndex > 0 {
             currentIndex -= 1
             startTrackAtCurrentIndex(useCrossfade: false, recordHistory: false)
-        } else if repeatMode == .all {
+        } else if repeatMode == .all && queue.count > 1 {
             currentIndex = queue.count - 1
             startTrackAtCurrentIndex(useCrossfade: false, recordHistory: false)
         } else {
@@ -478,17 +555,29 @@ final class AudioPlayerManager: ObservableObject {
             resume()
             return
         }
-        if let nextIdx = nextTrackIndex() {
+        if let nextIdx = nextTrackIndex(manual: manual) {
             currentIndex = nextIdx
             let cfSec = library?.crossfadeSeconds ?? 0
             let shouldCrossfade = !manual && cfSec > 0.25 && isPlaying
             startTrackAtCurrentIndex(useCrossfade: shouldCrossfade)
-        } else if library?.autoRadio == true, let seed = currentTrack {
+        } else if (manual || library?.autoRadio == true), let seed = currentTrack {
+            let expectedGen = currentLoadGeneration
             Task {
-                await extendQueueWithRadio(seedId: seed.id)
-                if let nextIdx = nextTrackIndex() {
-                    currentIndex = nextIdx
-                    startTrackAtCurrentIndex(useCrossfade: false)
+                if let existingTask = self.radioTask {
+                    await existingTask.value
+                } else {
+                    await self.extendQueueWithRadio(seedId: seed.id)
+                }
+                guard self.currentLoadGeneration == expectedGen else { return }
+                if let nextIdx = self.nextTrackIndex(manual: manual) {
+                    self.currentIndex = nextIdx
+                    self.startTrackAtCurrentIndex(useCrossfade: false)
+                } else if manual && self.queue.count > 1 {
+                    self.currentIndex = 0
+                    self.startTrackAtCurrentIndex(useCrossfade: false)
+                } else {
+                    self.isPlaying = false
+                    self.updateNowPlayingInfo()
                 }
             }
         } else {
@@ -497,7 +586,7 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
 
-    private func nextTrackIndex() -> Int? {
+    private func nextTrackIndex(manual: Bool = false) -> Int? {
         guard !queue.isEmpty else { return nil }
         if isShuffleEnabled && queue.count > 1 {
             let candidates = queue.indices.filter { $0 != currentIndex }
@@ -506,7 +595,7 @@ final class AudioPlayerManager: ObservableObject {
         if currentIndex + 1 < queue.count {
             return currentIndex + 1
         }
-        if repeatMode == .all {
+        if repeatMode == .all && (!manual || queue.count > 1) {
             return 0
         }
         return nil
@@ -516,11 +605,14 @@ final class AudioPlayerManager: ObservableObject {
 
     private func startTrackAtCurrentIndex(useCrossfade: Bool, recordHistory: Bool = true) {
         guard let track = currentTrack else { return }
-        if recordHistory, let prev = lastStartedTrack, prev.id != track.id {
+        if recordHistory, let prev = confirmedPlayedTrack, prev.id != track.id {
             playHistory.append(prev)
             if playHistory.count > 50 { playHistory.removeFirst() }
         }
-        lastStartedTrack = track
+        lastRewindTapAt = .distantPast
+        library?.flushListeningStats()
+        lastMeteredPlaybackSec = nil
+        currentTrackListenedSec = 0
         playbackError = nil
         isBuffering = true
         currentLoadGeneration += 1
@@ -545,12 +637,11 @@ final class AudioPlayerManager: ObservableObject {
         if !retriedTrackIds.contains(track.id) {
             retriedTrackIds.removeAll()
         }
-        library?.recordPlay(track)
         updateNowPlayingInfo(loadArtwork: true)
 
         // Extend radio proactively when reaching the tail of the queue.
         if library?.autoRadio == true && currentIndex >= queue.count - 2 {
-            Task { await extendQueueWithRadio(seedId: track.id) }
+            triggerRadioExtension(seedId: track.id)
         }
 
         // Fast zero-ms path: reuse pre-buffered AVPlayerItem already attached to the inactive slot.
@@ -727,6 +818,16 @@ final class AudioPlayerManager: ObservableObject {
             }
         }
 
+        let itemGen = currentLoadGeneration
+        let confirmReadyToPlay: () -> Void = { [weak self] in
+            guard let self, self.currentLoadGeneration == itemGen else { return }
+            self.confirmedPlayedTrack = track
+            if self.recordedPlayGen != itemGen {
+                self.recordedPlayGen = itemGen
+                self.library?.recordTrackStarted(track)
+            }
+        }
+
         itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             Task { @MainActor [weak self] in
                 guard let self, self.currentTrack?.id == track.id else { return }
@@ -735,6 +836,7 @@ final class AudioPlayerManager: ObservableObject {
                     self.isBuffering = false
                     self.playbackError = nil
                     self.retriedTrackIds.remove(track.id)
+                    confirmReadyToPlay()
                     self.attachEQIfNeeded(to: observedItem)
                     self.updateNowPlayingInfo()
                     self.prefetchUpcomingTrackIfNeeded()
@@ -758,6 +860,7 @@ final class AudioPlayerManager: ObservableObject {
         }
         if item.status == .readyToPlay {
             isBuffering = false
+            confirmReadyToPlay()
             attachEQIfNeeded(to: item)
             prefetchUpcomingTrackIfNeeded()
         }
@@ -869,6 +972,27 @@ final class AudioPlayerManager: ObservableObject {
         let dur = progress.duration
         progress.currentTime = dur > 0 ? min(secs, dur) : secs
 
+        if players[slot].timeControlStatus == .playing {
+            if let prev = lastMeteredPlaybackSec {
+                let delta = secs - prev
+                if delta > 0 && delta <= 2.5 {
+                    currentTrackListenedSec += delta
+                    library?.addListeningTime(delta)
+                    if qualifiedPlayGen != currentLoadGeneration, let track = currentTrack {
+                        let trackDur = dur > 1 ? dur : Double(track.durationSec)
+                        let threshold = trackDur > 0 ? min(15.0, max(5.0, trackDur * 0.30)) : 12.0
+                        if currentTrackListenedSec >= threshold {
+                            qualifiedPlayGen = currentLoadGeneration
+                            library?.recordQualifiedPlay(track)
+                        }
+                    }
+                }
+            }
+            lastMeteredPlaybackSec = secs
+        } else {
+            lastMeteredPlaybackSec = nil
+        }
+
         if isBuffering && players[slot].timeControlStatus == .playing {
             isBuffering = false
             updateNowPlayingInfo()
@@ -930,6 +1054,20 @@ final class AudioPlayerManager: ObservableObject {
                    self.prefetchedStreams[afterTrack.id] == nil,
                    let info = try? await CoreBridge.shared.resolveAudio(videoId: afterTrack.id) {
                     self.prefetchedStreams[afterTrack.id] = info
+                }
+            }
+        }
+    }
+
+    private func triggerRadioExtension(seedId: String) {
+        guard !isFetchingRadio, radioTask == nil, !seedId.isEmpty else { return }
+        let gen = radioGeneration
+        radioTask = Task { [weak self] in
+            guard let self else { return }
+            await self.extendQueueWithRadio(seedId: seedId)
+            await MainActor.run {
+                if gen == self.radioGeneration {
+                    self.radioTask = nil
                 }
             }
         }

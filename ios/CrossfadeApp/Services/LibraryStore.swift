@@ -22,6 +22,8 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var playCounts: [String: Int] = (UserDefaults.standard.dictionary(forKey: "cf_stats_play_counts") as? [String: Int]) ?? [:]
     @Published private(set) var artistPlayCounts: [String: Int] = (UserDefaults.standard.dictionary(forKey: "cf_stats_artist_counts") as? [String: Int]) ?? [:]
     @Published private(set) var totalListeningSeconds: Double = UserDefaults.standard.double(forKey: "cf_stats_total_sec")
+    @Published private(set) var statsTracks: [String: Track] = [:]
+    private var unsavedListeningDelta: Double = 0
     @Published private(set) var downloadedTracks: [Track] = []
     @Published private(set) var downloadedIds: Set<String> = []
     @Published var isAuthenticated: Bool = false
@@ -96,6 +98,10 @@ final class LibraryStore: ObservableObject {
         try? fm.createDirectory(at: streamCacheDirectory, withIntermediateDirectories: true)
 
         self.isAuthenticated = CoreBridge.shared.isAuthenticated
+        if let rawStatsTracks = UserDefaults.standard.data(forKey: "cf_stats_tracks_v1"),
+           let decoded = try? JSONDecoder().decode([String: Track].self, from: rawStatsTracks) {
+            self.statsTracks = decoded
+        }
         loadFromDisk()
         enforceStreamCacheLimitAsync()
         startNetworkMonitor()
@@ -172,23 +178,103 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    // MARK: - History
+    // MARK: - History & Accurate Listening Stats
 
-    func recordPlay(_ track: Track) {
+    func recordTrackStarted(_ track: Track) {
         history.removeAll(where: { $0.id == track.id })
         history.insert(track, at: 0)
         if history.count > 150 {
             history = Array(history.prefix(150))
         }
+        saveToDisk()
+    }
+
+    func addListeningTime(_ deltaSeconds: Double, persistImmediately: Bool = false) {
+        guard deltaSeconds.isFinite, deltaSeconds > 0 else { return }
+        totalListeningSeconds += deltaSeconds
+        unsavedListeningDelta += deltaSeconds
+        if persistImmediately || unsavedListeningDelta >= 5.0 {
+            unsavedListeningDelta = 0
+            UserDefaults.standard.set(totalListeningSeconds, forKey: "cf_stats_total_sec")
+        }
+    }
+
+    func flushListeningStats() {
+        guard unsavedListeningDelta > 0 else { return }
+        unsavedListeningDelta = 0
+        UserDefaults.standard.set(totalListeningSeconds, forKey: "cf_stats_total_sec")
+    }
+
+    func recordQualifiedPlay(_ track: Track) {
         playCounts[track.id, default: 0] += 1
         if !track.artist.isEmpty {
             artistPlayCounts[track.artist, default: 0] += 1
         }
-        totalListeningSeconds += Double(track.durationSec > 0 ? track.durationSec : 180)
+        statsTracks[track.id] = track
+        if statsTracks.count > 200 {
+            let overflow = statsTracks.count - 200
+            let keysToDrop = statsTracks.keys
+                .sorted { (playCounts[$0] ?? 0) < (playCounts[$1] ?? 0) }
+                .prefix(overflow)
+            for key in keysToDrop {
+                statsTracks.removeValue(forKey: key)
+            }
+        }
         UserDefaults.standard.set(playCounts, forKey: "cf_stats_play_counts")
         UserDefaults.standard.set(artistPlayCounts, forKey: "cf_stats_artist_counts")
-        UserDefaults.standard.set(totalListeningSeconds, forKey: "cf_stats_total_sec")
-        saveToDisk()
+        if let encoded = try? JSONEncoder().encode(statsTracks) {
+            UserDefaults.standard.set(encoded, forKey: "cf_stats_tracks_v1")
+        }
+    }
+
+    func resetListeningStats() {
+        playCounts = [:]
+        artistPlayCounts = [:]
+        totalListeningSeconds = 0
+        statsTracks = [:]
+        unsavedListeningDelta = 0
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "cf_stats_play_counts")
+        defaults.removeObject(forKey: "cf_stats_artist_counts")
+        defaults.removeObject(forKey: "cf_stats_total_sec")
+        defaults.removeObject(forKey: "cf_stats_tracks_v1")
+    }
+
+    func trackForStats(id: String) -> Track? {
+        if let cached = statsTracks[id] { return cached }
+        if let t = history.first(where: { $0.id == id }) { return t }
+        if let t = likedTracks.first(where: { $0.id == id }) { return t }
+        if let t = downloadedTracks.first(where: { $0.id == id }) { return t }
+        for pl in playlists {
+            if let t = pl.tracks.first(where: { $0.id == id }) { return t }
+        }
+        return nil
+    }
+
+    func artworkURLForArtist(_ artist: String) -> URL? {
+        let needle = artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return nil }
+        if let saved = savedArtists.first(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == needle }),
+           let url = saved.highResArtworkURL {
+            return url
+        }
+        if let t = statsTracks.values.first(where: { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == needle }),
+           let url = t.highResArtworkURL {
+            return url
+        }
+        if let t = history.first(where: { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == needle }),
+           let url = t.highResArtworkURL {
+            return url
+        }
+        if let t = likedTracks.first(where: { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == needle }),
+           let url = t.highResArtworkURL {
+            return url
+        }
+        if let t = downloadedTracks.first(where: { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == needle }),
+           let url = t.highResArtworkURL {
+            return url
+        }
+        return nil
     }
 
     func clearHistory() {

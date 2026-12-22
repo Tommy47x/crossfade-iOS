@@ -17,6 +17,10 @@ enum CrossfadeTheme {
     static let textSecondary = Color.white.opacity(0.68)
     static let textMuted = Color.white.opacity(0.48)
 
+    static func bottomChromeClearance(hasMiniPlayer: Bool) -> CGFloat {
+        hasMiniPlayer ? 154 : 86
+    }
+
     static func background(for theme: BackgroundTheme) -> Color {
         switch theme {
         case .darkObsidian: return bgDeep
@@ -284,6 +288,7 @@ struct ArtworkImageView: View {
 struct TrackRowView: View {
     let track: Track
     var indexNumber: Int? = nil
+    var onRemove: (() -> Void)? = nil
     let onTap: () -> Void
 
     @EnvironmentObject private var player: AudioPlayerManager
@@ -292,19 +297,6 @@ struct TrackRowView: View {
 
     private var isCurrent: Bool {
         player.currentTrack?.id == track.id
-    }
-
-    private enum SwipeAxis: Equatable {
-        case undecided
-        case horizontal
-        case vertical
-    }
-
-    @GestureState private var dragState: (offset: CGFloat, axis: SwipeAxis) = (0, .undecided)
-    @State private var lockedAxis: SwipeAxis = .undecided
-
-    private var swipeOffset: CGFloat {
-        dragState.offset
     }
 
     var body: some View {
@@ -354,26 +346,44 @@ struct TrackRowView: View {
 
             Spacer(minLength: 6)
 
-            if !track.formattedDuration.isEmpty {
+            if onRemove == nil && !track.formattedDuration.isEmpty {
                 Text(track.formattedDuration)
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .monospacedDigit()
                     .foregroundColor(CrossfadeTheme.textMuted)
             }
 
-            Menu {
-                trackMenuItems
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(CrossfadeTheme.textSecondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            HStack(spacing: 0) {
+                Menu {
+                    trackMenuItems
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(CrossfadeTheme.textSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More options for \(track.title)")
+
+                if let onRemove {
+                    Button(role: .destructive) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        onRemove()
+                    } label: {
+                        Image(systemName: "minus.circle")
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundColor(.red.opacity(0.88))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove \(track.title)")
+                }
             }
-            .accessibilityLabel("More options for \(track.title)")
         }
         .padding(.vertical, 8)
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, onRemove == nil ? 12 : 6)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(
@@ -392,78 +402,14 @@ struct TrackRowView: View {
                 )
         )
         .contentShape(Rectangle())
-        .offset(x: swipeOffset)
-        .background(alignment: .leading) {
-            if swipeOffset > 12 {
-                HStack(spacing: 6) {
-                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                    Text("Play Next")
-                        .font(.system(size: 12, weight: .bold))
-                }
-                .foregroundColor(library.accent.primary)
-                .padding(.leading, 14)
-            }
-        }
-        .background(alignment: .trailing) {
-            if swipeOffset < -12 {
-                HStack(spacing: 6) {
-                    Text(library.isLiked(track) ? "Unlike" : "Like")
-                        .font(.system(size: 12, weight: .bold))
-                    Image(systemName: library.isLiked(track) ? "heart.slash.fill" : "heart.fill")
-                }
-                .foregroundColor(library.accent.secondary)
-                .padding(.trailing, 14)
-            }
-        }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 22, coordinateSpace: .local)
-                .updating($dragState) { value, state, _ in
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    var axis = state.axis
-                    if axis == .undecided {
-                        if abs(dy) > 10 && abs(dy) >= abs(dx) * 0.8 {
-                            axis = .vertical
-                        } else if abs(dx) > 24 && abs(dx) > abs(dy) * 2.2 {
-                            axis = .horizontal
-                        }
-                    }
-                    state.axis = axis
-                    state.offset = (axis == .horizontal) ? max(-88, min(88, dx * 0.65)) : 0
-                }
-                .onChanged { value in
-                    if lockedAxis == .undecided {
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        if abs(dy) > 10 && abs(dy) >= abs(dx) * 0.8 {
-                            lockedAxis = .vertical
-                        } else if abs(dx) > 24 && abs(dx) > abs(dy) * 2.2 {
-                            lockedAxis = .horizontal
-                        }
-                    }
-                }
-                .onEnded { value in
-                    let wasHorizontal = (lockedAxis == .horizontal)
-                    lockedAxis = .undecided
-                    guard wasHorizontal else { return }
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    guard abs(dx) > abs(dy) * 1.8 else { return }
-                    if dx > 76 {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        player.enqueueNext(track)
-                    } else if dx < -76 {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        library.toggleLike(track)
-                    }
-                }
+        .modifier(
+            TrackRowSwipeModifier(
+                enabled: onRemove == nil,
+                track: track,
+                player: player,
+                library: library
+            )
         )
-        .animation(.spring(response: 0.25, dampingFraction: 0.82), value: swipeOffset)
-        .onChange(of: dragState.axis) { newAxis in
-            if newAxis == .undecided {
-                lockedAxis = .undecided
-            }
-        }
         .onTapGesture(perform: onTap)
         .contextMenu { trackMenuItems }
         .sheet(isPresented: $showPlaylistPicker) {
@@ -472,10 +418,11 @@ struct TrackRowView: View {
     }
 
     private var subtitleText: String {
-        if track.album.isEmpty {
-            return track.artist
+        let base = track.album.isEmpty ? track.artist : "\(track.artist) · \(track.album)"
+        if onRemove != nil && !track.formattedDuration.isEmpty {
+            return "\(base) · \(track.formattedDuration)"
         }
-        return "\(track.artist) · \(track.album)"
+        return base
     }
 
     @ViewBuilder
@@ -546,6 +493,109 @@ struct TrackRowView: View {
             } label: {
                 Label("Download Offline (.m4a)", systemImage: "arrow.down.circle")
             }
+        }
+    }
+}
+
+// MARK: - Optional Horizontal Swipe Actions (disabled in Queue for smooth sheet dismiss)
+
+private struct TrackRowSwipeModifier: ViewModifier {
+    private enum SwipeAxis: Equatable {
+        case undecided
+        case horizontal
+        case vertical
+    }
+
+    let enabled: Bool
+    let track: Track
+    let player: AudioPlayerManager
+    let library: LibraryStore
+
+    @GestureState private var dragState: (offset: CGFloat, axis: SwipeAxis) = (0, .undecided)
+    @State private var lockedAxis: SwipeAxis = .undecided
+
+    private var swipeOffset: CGFloat {
+        dragState.offset
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .offset(x: swipeOffset)
+                .background(alignment: .leading) {
+                    if swipeOffset > 12 {
+                        HStack(spacing: 6) {
+                            Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                            Text("Play Next")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundColor(library.accent.primary)
+                        .padding(.leading, 14)
+                    }
+                }
+                .background(alignment: .trailing) {
+                    if swipeOffset < -12 {
+                        HStack(spacing: 6) {
+                            Text(library.isLiked(track) ? "Unlike" : "Like")
+                                .font(.system(size: 12, weight: .bold))
+                            Image(systemName: library.isLiked(track) ? "heart.slash.fill" : "heart.fill")
+                        }
+                        .foregroundColor(library.accent.secondary)
+                        .padding(.trailing, 14)
+                    }
+                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 22, coordinateSpace: .local)
+                        .updating($dragState) { value, state, _ in
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            var axis = state.axis
+                            if axis == .undecided {
+                                if abs(dy) > 10 && abs(dy) >= abs(dx) * 0.8 {
+                                    axis = .vertical
+                                } else if abs(dx) > 24 && abs(dx) > abs(dy) * 2.2 {
+                                    axis = .horizontal
+                                }
+                            }
+                            state.axis = axis
+                            state.offset = (axis == .horizontal) ? max(-88, min(88, dx * 0.65)) : 0
+                        }
+                        .onChanged { value in
+                            if lockedAxis == .undecided {
+                                let dx = value.translation.width
+                                let dy = value.translation.height
+                                if abs(dy) > 10 && abs(dy) >= abs(dx) * 0.8 {
+                                    lockedAxis = .vertical
+                                } else if abs(dx) > 24 && abs(dx) > abs(dy) * 2.2 {
+                                    lockedAxis = .horizontal
+                                }
+                            }
+                        }
+                        .onEnded { value in
+                            let wasHorizontal = (lockedAxis == .horizontal)
+                            lockedAxis = .undecided
+                            guard wasHorizontal else { return }
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            guard abs(dx) > abs(dy) * 1.8 else { return }
+                            if dx > 76 {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                player.enqueueNext(track)
+                            } else if dx < -76 {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                library.toggleLike(track)
+                            }
+                        }
+                )
+                .animation(.spring(response: 0.25, dampingFraction: 0.82), value: swipeOffset)
+                .onChange(of: dragState.axis) { newAxis in
+                    if newAxis == .undecided {
+                        lockedAxis = .undecided
+                    }
+                }
+        } else {
+            content
         }
     }
 }

@@ -54,7 +54,7 @@ struct SearchView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 4)
-                        .padding(.bottom, player.currentTrack != nil ? 110 : 32)
+                        .padding(.bottom, CrossfadeTheme.bottomChromeClearance(hasMiniPlayer: player.currentTrack != nil))
                     }
                     .scrollDismissesKeyboard(.interactively)
                 }
@@ -493,7 +493,7 @@ struct SearchView: View {
                 ForEach(res.songs) { song in
                     TrackRowView(track: song) {
                         isSearchFocused = false
-                        player.startRadio(from: song, presentFullPlayer: false)
+                        player.play(track: song, in: res.songs, presentFullPlayer: false)
                     }
                 }
             }
@@ -670,7 +670,13 @@ struct SearchView: View {
         } else if let track = top.asTrack() {
             Button {
                 isSearchFocused = false
-                player.startRadio(from: track, presentFullPlayer: true)
+                let related = (results?.songs ?? []).filter { $0.id != track.id }
+                let queue = [track] + related
+                if queue.count > 1 {
+                    player.play(track: track, in: queue, presentFullPlayer: true)
+                } else {
+                    player.startRadio(from: track, presentFullPlayer: true)
+                }
             } label: {
                 topCardBody(top)
             }

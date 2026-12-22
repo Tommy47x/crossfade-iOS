@@ -112,7 +112,7 @@ struct AlbumDetailView: View {
                         }
                     }
                     .padding(16)
-                    .padding(.bottom, player.currentTrack != nil ? 110 : 32)
+                    .padding(.bottom, CrossfadeTheme.bottomChromeClearance(hasMiniPlayer: player.currentTrack != nil))
                 } else if isLoading {
                     ProgressView("Loading album...")
                         .tint(library.accent.primary)
@@ -321,7 +321,7 @@ struct ArtistDetailView: View {
                         }
                     }
                     .padding(16)
-                    .padding(.bottom, player.currentTrack != nil ? 110 : 32)
+                    .padding(.bottom, CrossfadeTheme.bottomChromeClearance(hasMiniPlayer: player.currentTrack != nil))
                 } else if isLoading {
                     ProgressView("Loading artist...")
                         .tint(library.accent.primary)
@@ -462,7 +462,7 @@ struct RemotePlaylistDetailView: View {
                         }
                     }
                     .padding(16)
-                    .padding(.bottom, player.currentTrack != nil ? 110 : 32)
+                    .padding(.bottom, CrossfadeTheme.bottomChromeClearance(hasMiniPlayer: player.currentTrack != nil))
                 } else if isLoading {
                     ProgressView("Loading playlist...")
                         .tint(library.accent.primary)
@@ -604,7 +604,7 @@ struct LocalPlaylistDetailView: View {
                         }
                     }
                     .padding(16)
-                    .padding(.bottom, player.currentTrack != nil ? 110 : 32)
+                    .padding(.bottom, CrossfadeTheme.bottomChromeClearance(hasMiniPlayer: player.currentTrack != nil))
                 }
                 .navigationTitle(pl.name)
             }
